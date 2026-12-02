@@ -2,6 +2,7 @@
  * measurement against strict schemas (backend/app/schemas/live.py); keep in step. */
 
 import type { Schemas } from "@/lib/api";
+import type { DirectionSummary } from "./dsp.ts";
 
 export type Role = "candidate" | "staff";
 export type TrackerState = "ok" | "unavailable" | "off";
@@ -36,6 +37,156 @@ export interface VisualSample {
   posture: { shoulders_visible: number; shoulder_tilt: number; center_x: number; scale: number } | null;
   left_hand: HandSample | null;
   right_hand: HandSample | null;
+  eyes?: Eyes | null;
+  rates?: VisionRates | null;
+}
+
+export interface EyeMeasure {
+  tracked: number;
+  openness: number;
+  aperture: number;
+  iris_x: number;
+  iris_y: number;
+  iris_px: number;
+  jitter: number;
+  /** This eye's rotation within the head (eye-in-head), degrees. */
+  yaw?: number | null;
+  pitch?: number | null;
+}
+
+export interface Eyes {
+  state: "ok" | "lost" | "unavailable";
+  loss_reason: string | null;
+  fps: number;
+  resolution_ms: number;
+  left: EyeMeasure | null;
+  right: EyeMeasure | null;
+  blinks: number;
+  blink_ms: number[];
+  closed_ms: number;
+  /** Gaze relative to the camera (head + eyes). */
+  gaze_yaw: number | null;
+  gaze_pitch: number | null;
+  /** Both eyes' rotation within the head (independent of head pose). */
+  eye_yaw?: number | null;
+  eye_pitch?: number | null;
+  /** Time with no gaze estimate because the eyes were closed. */
+  gaze_unavailable_ms?: number;
+  gaze_confidence: number;
+  dwell_ms: number;
+  calibrated: boolean;
+  screen_x: number | null;
+  screen_y: number | null;
+  calibration_error: number | null;
+  glare: number;
+  eye_luma: number;
+}
+
+export type Direction = DirectionSummary;
+
+export interface PipelineInfo {
+  name: "camera" | "face" | "eyes" | "hands" | "pose" | "audio" | "direction" | "transcription";
+  state: TrackerState;
+  runs_on: "gpu" | "cpu" | "audio-thread" | "worker" | "server" | "none";
+  target_fps: number;
+  /** Counted over the last seconds; null = not measured. */
+  measured_fps?: number | null;
+  ms_per_frame?: number | null;
+}
+
+/** Measured processing rates for one second (counted, never targets). */
+export interface VisionRates {
+  camera: number;
+  face: number;
+  hands: number;
+  pose: number;
+  face_ms: number;
+  hands_ms: number;
+  pose_ms: number;
+  latency_ms: number;
+  skipped: number;
+}
+
+export interface DeviceReport {
+  camera_width: number;
+  camera_height: number;
+  camera_fps: number;
+  mic_channels: number;
+  mic_sample_rate: number;
+  mic_array: string | null;
+  gpu: "webgl2" | "webgl" | "none";
+  pipelines: PipelineInfo[];
+  limits: string[];
+}
+
+export interface TurnEvent {
+  speaker: "candidate" | "staff";
+  speaking: boolean;
+}
+
+export type Point = [number, number];
+export interface EyeOverlay {
+  contour: Point[];
+  iris: Point[];
+  gaze: Point | null;
+  open: boolean;
+}
+export interface Overlay {
+  eyes_state: "ok" | "lost" | "unavailable" | "off";
+  left_eye: EyeOverlay | null;
+  right_eye: EyeOverlay | null;
+  face_box: [number, number, number, number] | null;
+  hands: Point[][];
+  pose: [number, number, number][];
+  gaze_confidence: number;
+  /** Current approximate gaze (live display only; relayed, never stored). */
+  gaze?: OverlayGaze | null;
+  /** Head direction for drawing: origin at the nose tip, direction in image space. */
+  head_origin?: Point | null;
+  head_vec?: Point | null;
+  /** Why the eyes can't be measured right now, in plain words. */
+  eyes_reason?: string | null;
+}
+
+export interface OverlayGaze {
+  direction: GazeRegion;
+  since_ms: number;
+  yaw: number | null;
+  pitch: number | null;
+  confidence: number;
+  /** Calibrated point on the candidate's screen (0..1 = on screen), only when calibrated. */
+  screen: [number, number] | null;
+  calibration_error: number | null;
+  /** False while no direction can be given (eyes closed for a blink, not measurable). */
+  available?: boolean;
+  unavailable_reason?: string | null;
+  /** Eye-in-head (both eyes combined) and head pose, measured separately. */
+  eye_yaw?: number | null;
+  eye_pitch?: number | null;
+  head_yaw?: number | null;
+  head_pitch?: number | null;
+  head_roll?: number | null;
+  eyes_used?: "both" | "left" | "right" | null;
+  disagreement?: boolean;
+}
+
+/** Result of the candidate's optional guided gaze check: how well the eye angle followed the
+ * eyes, separately from the head, on this camera. Numbers and pass flags only. */
+export type GazeCheck = import("./gaze-check").GazeCheckResult;
+
+/** The approximate gaze direction changed (timed by the first frame in the new direction). */
+export interface GazeEvent {
+  direction: GazeRegion;
+  previous?: GazeRegion | null;
+  confidence: number;
+  calibrated: boolean;
+  yaw?: number | null;
+  pitch?: number | null;
+  eye_yaw?: number | null;
+  eye_pitch?: number | null;
+  head_yaw?: number | null;
+  head_pitch?: number | null;
+  reason?: string | null;
 }
 
 export interface AudioSample {
@@ -45,11 +196,12 @@ export interface AudioSample {
   speech: number;
   clipping: boolean;
   silence_ms: number;
+  direction?: Direction | null;
 }
 
 export interface TrackingEvent {
-  tracker: "face" | "hands" | "pose" | "audio" | "camera" | "microphone";
-  state: "started" | "unavailable" | "resumed" | "stopped";
+  tracker: "face" | "hands" | "pose" | "eyes" | "audio" | "direction" | "camera" | "microphone";
+  state: "started" | "unavailable" | "resumed" | "stopped" | "calibrated";
   reason?: string | null;
 }
 
@@ -88,6 +240,11 @@ export type ServerMessage =
   | { type: "signal"; kind: "visual"; t_ms: number; data: VisualSample }
   | { type: "signal"; kind: "audio"; t_ms: number; data: AudioSample }
   | { type: "signal"; kind: "tracking"; t_ms: number; data: TrackingEvent }
+  | { type: "signal"; kind: "device"; t_ms: number; data: DeviceReport }
+  | { type: "signal"; kind: "turn"; t_ms: number; data: TurnEvent }
+  | { type: "signal"; kind: "gaze"; t_ms: number; data: GazeEvent }
+  | { type: "signal"; kind: "gaze_check"; t_ms: number; data: GazeCheck }
+  | { type: "overlay"; t_ms: number; data: Overlay }
   | { type: "observation"; observation: Observation }
   | { type: "observation_updated"; observation: Observation }
   | { type: "transcript"; segment: TranscriptSegment }

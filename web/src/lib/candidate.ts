@@ -32,7 +32,11 @@ export function useCandidatePortal() {
             "This page needs the private link from your interview invitation. If you used it already, it may have expired or the interview may have been changed.",
         });
       } else {
-        setState({ kind: "invalid", message: e instanceof Error ? e.message : "Something went wrong" });
+        // A temporary failure (server busy, network blip) must not throw the candidate out
+        // of a page that was working: keep what they have and let the next poll retry.
+        setState((s) =>
+          s.kind === "ready" ? s : { kind: "invalid", message: e instanceof Error ? e.message : "Something went wrong" },
+        );
       }
       return null;
     }

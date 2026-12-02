@@ -13,7 +13,7 @@ from app.realtime import describe
 from app.realtime.hub import Runtime, summarise_window
 from app.realtime.rules import RulesEngine
 from app.services.guardrails import prohibited_terms
-from tests.test_live import audio, visual
+from tests.test_live import audio, device, eyes, visual
 
 
 def run(engine: RulesEngine, samples: list[tuple[SignalKind, dict[str, Any]]]) -> list[Any]:
@@ -128,6 +128,13 @@ def test_every_rule_text_passes_the_guardrail():
     samples += [
         (SignalKind.TRACKING, {"tracker": "face", "state": "unavailable", "reason": "low light"})
     ]
+    lost = eyes(state="lost", loss_reason="reflections on glasses", left=None, right=None)
+    samples += [(SignalKind.VISUAL, visual(eyes=lost))] * 11 + [(SignalKind.VISUAL, visual())]
+    samples += [
+        (SignalKind.TRACKING, {"tracker": "eyes", "state": "calibrated", "reason": "error 6%"}),
+        (SignalKind.DEVICE, device()),
+        (SignalKind.TURN, {"speaker": "staff", "speaking": False}),
+    ]
     out = run(e, samples)
     rules = {o.evidence.get("rule") for o in out}
     assert rules >= {
@@ -142,6 +149,8 @@ def test_every_rule_text_passes_the_guardrail():
         "background_noise",
         "tracking_state",
         "recurring_glances",
+        "eyes_lost",
+        "device_report",
     }
     for o in out:
         assert prohibited_terms(o.title + " " + o.detail) == [], o.title
@@ -190,3 +199,48 @@ def test_system_prompt_forbids_characterisation():
 
 def test_unavailable_describer_produces_nothing():
     assert asyncio.run(describe.UnavailableDescriber().describe({})) is None
+
+
+def test_eye_and_sound_measurements_never_become_conclusions():
+    """Blinks, eyelid closure, iris position and sound direction are shown as numbers only."""
+    e = RulesEngine()
+    busy = eyes(blinks=12, blink_ms=[400] * 12, closed_ms=900, dwell_ms=60_000)
+    samples: list[tuple[SignalKind, dict[str, Any]]] = [
+        (SignalKind.VISUAL, visual(eyes=busy)) for _ in range(30)
+    ]
+    side = {
+        "state": "ok",
+        "method": "srp-phat",
+        "channels": 4,
+        "sample_rate": 48000,
+        "bearing": 80.0,
+        "confidence": 0.9,
+        "active": 1.0,
+        "side": "left",
+        "field_deg": 180,
+    }
+    samples += [(SignalKind.AUDIO, audio(speech=0.0, direction=side)) for _ in range(30)]
+    samples += [(SignalKind.TURN, {"speaker": "staff", "speaking": b}) for b in (True, False)]
+    # Gaze direction changes, however many and whichever way, are not conclusions either.
+    samples += [
+        (
+            SignalKind.GAZE,
+            {"direction": d, "previous": "center", "confidence": 0.9, "calibrated": False},
+        )
+        for d in ["left", "down", "right", "unknown", "up"] * 20
+    ]
+    assert run(e, samples) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Blinking suggests they were stressed.",
+        "Looked distracted and tired.",
+        "Probably assisted by someone off camera.",
+        "Unauthorized help from the left.",
+        "Seemed inattentive.",
+    ],
+)
+def test_guardrail_covers_attention_fatigue_and_outside_help(text):
+    assert prohibited_terms(text) != []

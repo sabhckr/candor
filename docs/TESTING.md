@@ -25,8 +25,27 @@ database must be dedicated to tests.
 
 ```bash
 cd web
+npm test            # unit tests (node --test, no browser): DSP, ocular, gaze, scheduler, turns, overlay sync
 npm run typecheck && npm run lint && npm run build
 ```
+
+`tests/unit/dsp.test.ts` synthesises plane waves with fractional delays and checks that
+GCC-PHAT recovers the delay and SRP-PHAT recovers the bearing on each array profile, that
+an unknown stereo pair gives only a side, and that one or duplicated channels are reported
+as unavailable. `tests/unit/ocular.test.ts` covers eye geometry signs, baseline-relative
+blink detection and duration, loss reasons, calibration fitting and One-Euro smoothing.
+`tests/unit/gaze.test.ts` covers direction classification from angles and from a calibrated
+screen point, the 150 ms change and 300 ms unknown hysteresis, noise and short losses not
+changing the direction, gaze periods for the change log and timeline, and overlay
+interpolation (positions blended, categories never mixed, no extrapolation, no blending
+across gaps). `tests/unit/gaze-check.test.ts` simulates the guided gaze check at 30 fps:
+a tracker that measures the eyes separately from the head passes A–D; eye angles reading
+0.6× too small are corrected by the gain from B; a tracker that mixes head movement into
+the eye angle fails A, B and C and gets no gain; a direction invented during blinks fails D;
+no data gives no verdict. The live-room e2e runs the whole check on the synthetic camera
+(no face) and expects "not enough data" for every test, never a pass or fail.
+`tests/unit/scheduler.test.ts` covers the frame scheduler's priorities and
+minimum rates.
 
 API types are generated from the backend's OpenAPI (`npm run gen:api`), so contract
 drift fails `typecheck`.

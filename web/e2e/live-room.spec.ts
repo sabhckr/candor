@@ -23,7 +23,7 @@ async function liveTracks(page: Page) {
 }
 
 test("live room: HR sees the candidate's video and observations; withdrawing stops everything", async ({ browser }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(270_000);
 
   // --- HR schedules and invites; the candidate agrees and reaches the waiting room -------
   const hrContext = await browser.newContext();
@@ -84,6 +84,49 @@ test("live room: HR sees the candidate's video and observations; withdrawing sto
   await expect(visibility.getByText("Faces detected")).toBeVisible({ timeout: 60_000 });
   await expect(hr.getByRole("region", { name: "Audio" }).getByRole("meter", { name: "Microphone level" })).toBeVisible({ timeout: 20_000 });
 
+  // Eyes, sound direction, answer timing and hardware: measurements or an honest reason.
+  // (The synthetic camera shows no face, so eye measurement reports why it can't measure.)
+  const eyes = hr.getByRole("region", { name: "Eyes", exact: true });
+  await expect(eyes.getByText(/not measurable|no face/i).first()).toBeVisible({ timeout: 30_000 });
+  await expect(eyes.getByText(/pupil size is not measured/)).toBeVisible();
+  const direction = hr.getByRole("region", { name: "Sound direction" });
+  // One channel: unavailable with the reason. Two (Chrome's fake device): side only, with why.
+  await expect(direction.getByText(/channel|spacing/).first()).toBeVisible({ timeout: 20_000 });
+  await expect(hr.getByRole("region", { name: "Question → answer timing" }).getByText(/interviewer’s microphone|Waiting for an interviewer/)).toBeVisible();
+  const hardware = hr.getByRole("region", { name: "Measurement hardware" });
+  await expect(hardware.getByRole("table", { name: "Measurement pipelines" })).toBeVisible({ timeout: 30_000 });
+  await expect(hardware.getByText(/pupil size/)).toBeVisible();
+  // Rates are counted on the candidate's device: the camera row shows a measured rate.
+  await expect(hardware.getByRole("row").filter({ hasText: /^camera/i })).toContainText(/\d+(\.\d)? \/s\s*—?$/, { timeout: 20_000 });
+  await expect(hardware.getByText(/frames actually processed per second/)).toBeVisible();
+  // Frames reach the vision worker straight from the camera track: no second <video>.
+  await expect(cand.locator("video[data-candor-processing]")).toHaveCount(0);
+  await expect(hr.getByRole("status").filter({ hasText: /Synced to video|Landmarks not current|No landmarks yet/ })).toBeVisible();
+  await expect(cand.getByText(/^Eyes: /)).toBeVisible();
+  // Gaze direction: with no face in the synthetic video it is unknown, with the reason,
+  // never a guess; the overlay layer is on by default and the boundary is stated.
+  const gaze = hr.getByRole("region", { name: "Gaze direction" });
+  await expect(gaze.getByText(/UNKNOWN|not measurable|Waiting for eye measurements/).first()).toBeVisible({ timeout: 30_000 });
+  await expect(gaze.getByText(/It is not attention/)).toBeVisible();
+  await expect(hr.getByRole("checkbox", { name: "Gaze direction" })).toBeChecked();
+
+  // Guided gaze check: optional, run by the candidate, about the measurement only. With no
+  // face in the synthetic video every test reports "not enough data", never a pass or fail.
+  const check = hr.getByRole("region", { name: "Gaze tracking check" });
+  await expect(check.getByText(/has not run the gaze tracking check/)).toBeVisible();
+  await cand.getByRole("button", { name: "Check gaze tracking (optional)" }).click();
+  await expect(cand.getByRole("heading", { name: "Check gaze tracking" })).toBeVisible();
+  await cand.getByRole("button", { name: "Start" }).click();
+  const overlay = cand.getByTestId("gaze-check");
+  await expect(overlay).toHaveAttribute("data-step", "ref");
+  await expect(overlay).toHaveAttribute("data-step", "eyes-left", { timeout: 10_000 });
+  await expect(cand.getByText("Move only your eyes to the dot.")).toBeVisible();
+  await expect(cand.getByTestId("gaze-check-summary")).toBeVisible({ timeout: 90_000 });
+  await expect(cand.getByText(/not enough data/).first()).toBeVisible();
+  await cand.getByRole("button", { name: "Done" }).click();
+  for (const t of ["A", "B", "C", "D"]) await expect(check.getByTestId(`gaze-check-${t}`)).toHaveAttribute("data-pass", "none", { timeout: 15_000 });
+  await expect(check.getByTestId("gaze-check-gain")).toContainText("No eye-angle correction");
+
   // A direct detection reaches the feed straight away.
   await cand.getByRole("button", { name: "Turn camera off" }).click();
   const feed = hr.getByRole("region", { name: "Observation feed" });
@@ -120,6 +163,7 @@ test("live room: HR sees the candidate's video and observations; withdrawing sto
   await cand.getByRole("button", { name: "Withdraw", exact: true }).click();
   await expect(cand.getByRole("heading", { name: "You withdrew your agreement" })).toBeVisible({ timeout: 15_000 });
   expect(await liveTracks(cand)).toBe(false);
+  await expect(cand.locator('video[aria-hidden="true"]')).toHaveCount(0); // processing video removed
   await expect(hr.getByRole("heading", { name: "The candidate withdrew their agreement" })).toBeVisible({ timeout: 15_000 });
 
   // --- Replay ------------------------------------------------------------------------------
@@ -128,6 +172,7 @@ test("live room: HR sees the candidate's video and observations; withdrawing sto
   await expect(hr.getByText("Ended because the candidate withdrew their agreement")).toBeVisible();
   await expect(hr.getByText("Asked to repeat question two", { exact: true })).toBeVisible();
   await expect(hr.getByRole("slider", { name: /Timeline/ })).toBeVisible();
+  await expect(hr.getByText(/landmark positions are never stored/)).toBeVisible();
   expect(liveUrl).toContain("/dashboard/live/");
 
   await hrContext.close();

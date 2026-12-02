@@ -1,6 +1,7 @@
 /** Microphone measurement on the candidate's device: level, background sound, speech
  * activity and pauses (one summary per second), and utterances cut at pauses for
- * server-side transcription. Energy-based voice activity detection; approximate. */
+ * server-side transcription, and turn events (speech started / stopped) for answer timing.
+ * Energy-based voice activity detection; approximate. */
 
 import type { AudioSample } from "./protocol";
 
@@ -16,6 +17,8 @@ export interface AudioCallbacks {
   now: () => number;
   onSample?: (s: AudioSample) => void;
   onUtterance?: (startMs: number, endMs: number, pcm: Int16Array) => void;
+  /** Speech started (at its first voiced frame) or stopped (at its last voiced frame). */
+  onTurn?: (speaking: boolean, tMs: number) => void;
 }
 
 export class AudioMeter {
@@ -33,6 +36,9 @@ export class AudioMeter {
   private preroll: Int16Array[] = [];
   private quietFor = 0;
   private paused = false;
+  private turn = false;
+  private measured: { frames: number; since: number } = { frames: 0, since: 0 };
+  private rate: number | null = null;
 
   constructor(private stream: MediaStream, private cb: AudioCallbacks) {}
 
@@ -55,13 +61,30 @@ export class AudioMeter {
   /** Microphone switched off: stop measuring and close any open utterance. */
   setPaused(paused: boolean) {
     if (paused && this.speaking) this.endUtterance(this.cb.now());
+    if (paused && this.turn) this.setTurn(false, this.lastSpeech || this.cb.now());
     this.paused = paused;
     this.frames = [];
     this.preroll = [];
     this.silenceStart = null;
   }
 
+  /** Audio frames (20 ms each) actually received per second, or null before the first second. */
+  framesPerSecond(): number | null {
+    return this.rate;
+  }
+
+  private countFrame() {
+    const now = performance.now();
+    if (!this.measured.since) this.measured.since = now;
+    this.measured.frames += 1;
+    if (now - this.measured.since >= 2000) {
+      this.rate = Math.round((this.measured.frames * 1000 * 10) / (now - this.measured.since)) / 10;
+      this.measured = { frames: 0, since: now };
+    }
+  }
+
   private frame(pcm: Int16Array, db: number, peak: number) {
+    this.countFrame();
     if (this.paused) return;
     // Noise floor: drops quickly, rises slowly (tracks the quietest recent level).
     this.noise = db < this.noise ? db : this.noise + 0.02;
@@ -70,6 +93,7 @@ export class AudioMeter {
     const t = this.cb.now();
 
     if (speech) {
+      if (!this.turn) this.setTurn(true, t - FRAME_MS);
       this.lastSpeech = t;
       this.quietFor = 0;
       if (!this.speaking) {
@@ -81,6 +105,7 @@ export class AudioMeter {
     } else if (this.speaking) {
       this.quietFor += FRAME_MS;
     }
+    if (this.turn && !speech && t - this.lastSpeech >= END_SILENCE_MS) this.setTurn(false, this.lastSpeech);
 
     if (this.speaking) {
       this.utter.push(pcm);
@@ -91,6 +116,11 @@ export class AudioMeter {
       if (this.preroll.length > PREROLL_FRAMES) this.preroll.shift();
       if (this.silenceStart === null) this.silenceStart = t;
     }
+  }
+
+  private setTurn(speaking: boolean, t: number) {
+    this.turn = speaking;
+    this.cb.onTurn?.(speaking, Math.max(0, Math.round(t)));
   }
 
   private endUtterance(t: number) {

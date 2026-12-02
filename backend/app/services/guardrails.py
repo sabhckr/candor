@@ -47,6 +47,21 @@ _STEMS = (
     r"hesitan\w*",
     r"uncomfortable",
     r"guilt\w*",
+    # Attention, fatigue and outside help: not observable from eye, blink, pupil or sound
+    # measurements, so never attributed to a person.
+    r"unauthori[sz]ed",
+    r"coached",
+    r"assisted",
+    r"distracted",
+    r"inattentive\w*",
+    r"attentive\w*",
+    r"fatigu\w*",
+    r"tired\w*",
+    r"drows\w*",
+    r"sleepy",
+    r"bored\w*",
+    r"disengag\w*",
+    r"cognitive load",
 )
 _PATTERN = re.compile(r"\b(" + "|".join(_STEMS) + r")\b", re.IGNORECASE)
 

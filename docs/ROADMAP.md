@@ -74,7 +74,16 @@ or a recorded manual check; anything else is marked.
 - ✅ Replay: recording synced to the timeline lanes, panels at the playhead, click to seek
 - ✅ Customisable observation categories (settings page)
 - 🔜 Show ongoing episodes in the feed while they last (today they appear when they end)
-- 🔜 Per-candidate gaze calibration step (today: uncalibrated, labelled approximate)
+- ✅ Ocular measurement: eyelids, blinks and durations, iris/pupil-centre position, gaze
+  angles and dwell, optional 5-point calibration, loss reasons, glare and eye light
+- ✅ Sound direction: GCC-PHAT / SRP-PHAT in a worker for multichannel microphones,
+  side-only for unknown stereo, honest "unavailable" for one channel
+- ✅ Live landmark overlay (eyes, gaze vectors, hand and body skeletons) synced to video,
+  eye close-ups, answer-timing panel, device capability report, new timeline lanes
+- ✅ Separate per-model pipelines with adaptive rates; persistent camera lifecycle with
+  reconnection; system-muted microphone detection
+- 🔜 Verify array profiles (ReSpeaker, UMA-8) on real hardware; add more
+- 🔜 Real-face accuracy study for eye measurements (glasses, lighting, skin tones)
 - 🔜 Real-hardware check of tracking accuracy across lighting, glasses and skin tones,
   with results published in the docs
 - 🔜 Retention purge for signals, transcripts, observations and recordings

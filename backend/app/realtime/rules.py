@@ -9,6 +9,10 @@ Two kinds of output, never mixed:
 
 Nothing here scores or labels the candidate. All wording is checked by
 `tests/test_live_rules.py` against the guardrail list.
+
+Eye (blink, iris, pupil-centre), sound-direction and turn-timing measurements are shown to
+interviewers as numbers only. No rule here turns them into observations about the person:
+the only eye rule reports when eye measurement itself was unavailable.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ NOISY_DB = -35.0
 NOISY_S = 10
 SLOW_FPS = 5.0
 SLOW_FPS_S = 10
+EYES_LOST_S = 10
 MAX_EPISODE_S = 120  # long episodes are reported in pieces so the live feed stays current
 
 RECURRING_WINDOW_MS = 120_000
@@ -110,6 +115,7 @@ class RulesEngine:
         self.clipping = _Run()
         self.noisy = _Run()
         self.slow = _Run()
+        self.eyes_lost = _Run()
         self.spoken = False
         self.silence_start: int | None = None
         self.glances: deque[tuple[int, str]] = deque()
@@ -124,6 +130,11 @@ class RulesEngine:
             return self._visual(t_ms, data)
         if kind == SignalKind.AUDIO:
             return self._audio(t_ms, data)
+        if kind == SignalKind.DEVICE:
+            return self._device(t_ms, data)
+        if kind in (SignalKind.TURN, SignalKind.GAZE, SignalKind.GAZE_CHECK):
+            # Shown on the timeline as measured; nothing is ever concluded from them.
+            return []
         return self._tracking(t_ms, data)
 
     # ------------------------------------------------------------------ helpers
@@ -303,8 +314,38 @@ class RulesEngine:
                 conf=float(gaze["confidence"]) if gaze else 0.0,
             )
             out += self._glance_pattern(t, region if away else "center")
+
+            eyes = d.get("eyes")
+
+            def eyes_lost(r: _Run) -> Draft:
+                reason = f" ({r.label})" if r.label else ""
+                return self._draft(
+                    r,
+                    "technical",
+                    f"Eye measurement unavailable for {_secs(r.seconds())}{reason}",
+                    "Blink, eyelid and iris measurements are missing for this period. "
+                    "Glasses, reflections, lighting, distance and head angle all affect them. "
+                    "This says nothing about the candidate.",
+                    None,
+                    "eyes_lost",
+                )
+
+            out += self._close(
+                self.eyes_lost,
+                eyes is not None and eyes["state"] != "ok" and d["face_visible"] >= 0.2,
+                t,
+                EYES_LOST_S,
+                eyes_lost,
+                label=(eyes or {}).get("loss_reason") or "",
+            )
         else:
-            for run in (self.face_out, self.multi_face, self.head_turn, self.gaze_away):
+            for run in (
+                self.face_out,
+                self.multi_face,
+                self.head_turn,
+                self.gaze_away,
+                self.eyes_lost,
+            ):
                 run.reset()
 
         if trackers["pose"] == "ok":
@@ -473,6 +514,35 @@ class RulesEngine:
         )
         return out
 
+    # ------------------------------------------------------------------ device
+
+    @staticmethod
+    def _device(t: int, d: dict[str, Any]) -> list[Draft]:
+        cam = (
+            f"camera {d['camera_width']}×{d['camera_height']} at {d['camera_fps']:.0f} fps"
+            if d["camera_width"]
+            else "no camera"
+        )
+        ch = d["mic_channels"]
+        mic = f"microphone {ch} channel{'s' if ch != 1 else ''}" if ch else "no microphone"
+        on = sorted({p["runs_on"] for p in d["pipelines"] if p["state"] == "ok"})
+        detail = "Measurements ran on: " + (", ".join(on) if on else "nothing") + "."
+        if d["limits"]:
+            detail += " Limits of this hardware: " + " ".join(d["limits"])
+        return [
+            Draft(
+                t_ms=t,
+                end_ms=None,
+                category_key="technical",
+                provenance=Provenance.DETECTED,
+                title=f"Measurement setup: {cam}, {mic}",
+                detail=detail,
+                confidence=None,
+                evidence={"rule": "device_report", **d},
+                source="rule:device_report",
+            )
+        ]
+
     # ------------------------------------------------------------------ tracking
 
     @staticmethod
@@ -481,7 +551,9 @@ class RulesEngine:
             "face": "Face tracking",
             "hands": "Hand tracking",
             "pose": "Posture tracking",
+            "eyes": "Eye measurement",
             "audio": "Audio measurement",
+            "direction": "Sound direction",
             "camera": "Camera",
             "microphone": "Microphone",
         }
@@ -493,6 +565,8 @@ class RulesEngine:
             title = f"{name} switched back on"
         elif d["state"] == "resumed":
             title = f"{name} available again"
+        elif d["state"] == "calibrated":
+            title = f"{name} calibrated by the candidate{reason}"
         elif d["state"] == "stopped" and d["tracker"] in ("camera", "microphone"):
             title = f"{name} switched off by the candidate"
         else:
@@ -504,8 +578,13 @@ class RulesEngine:
                 category_key="technical",
                 provenance=Provenance.DETECTED,
                 title=title,
-                detail="Measurements from this source are missing until it is available "
-                "again. This says nothing about the candidate.",
+                detail=(
+                    "The candidate looked at five dots on their screen so gaze estimates can "
+                    "be mapped to screen positions. Estimates remain approximate."
+                    if d["state"] == "calibrated"
+                    else "Measurements from this source are missing until it is available "
+                    "again. This says nothing about the candidate."
+                ),
                 confidence=None,
                 evidence={"rule": "tracking_state", **d},
                 source="rule:tracking_state",

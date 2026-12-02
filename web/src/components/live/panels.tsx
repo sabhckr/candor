@@ -41,7 +41,7 @@ function visualAvailability(v: SignalView, tracker: "face" | "hands" | "pose"): 
   return { ok: true, s };
 }
 
-function Panel({ title, kicker, children, footer }: { title: string; kicker?: ReactNode; children: ReactNode; footer?: ReactNode }) {
+export function Panel({ title, kicker, children, footer }: { title: string; kicker?: ReactNode; children: ReactNode; footer?: ReactNode }) {
   return (
     <section className="card flex flex-col p-3.5" aria-label={title}>
       <header className="flex items-center justify-between gap-2">
@@ -63,7 +63,7 @@ export function Unavailable({ children }: { children: ReactNode }) {
   );
 }
 
-function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
+export function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
   return (
     <div>
       <dt className="text-[0.6875rem] uppercase tracking-wide text-muted">{label}</dt>
@@ -92,71 +92,6 @@ export function VisibilityPanel({ v }: { v: SignalView }) {
       )}
       {face.ok && <div className="mt-2"><Confidence value={s!.d.face_quality} label="Image quality" /></div>}
     </Panel>
-  );
-}
-
-const GAZE_WORD: Record<string, string> = {
-  center: "Toward the screen",
-  left: "Toward their left",
-  right: "Toward their right",
-  up: "Upward",
-  down: "Downward",
-  unknown: "Unknown",
-};
-
-export function GazePanel({ v }: { v: SignalView }) {
-  const a = visualAvailability(v, "face");
-  const recent = windowOf(v.visual, v.at, 60_000).filter((x) => x.d.gaze);
-  const g = a.ok ? a.s!.d.gaze : null;
-  // How long the current approximate direction has held.
-  let held = 0;
-  if (g) {
-    for (let i = recent.length - 1; i >= 0; i--) {
-      if (recent[i].d.gaze?.region !== g.region) break;
-      held = v.at - recent[i].t + 1000;
-    }
-  }
-  const transitions = recent.reduce((n, x) => n + (x.d.gaze?.transitions ?? 0), 0);
-  const onScreen = recent.length ? recent.reduce((n, x) => n + (x.d.gaze?.on_screen ?? 0), 0) / recent.length : 0;
-  return (
-    <Panel
-      title="Approximate gaze direction"
-      kicker={<Detected />}
-      footer={<p className="text-[0.6875rem] leading-snug text-muted">Webcam gaze is approximate. It varies with camera position, glasses and lighting, and looking away while thinking is normal.</p>}
-    >
-      {!a.ok || !g ? (
-        <Unavailable>{!a.ok ? a.why : "No face found to estimate gaze from."}</Unavailable>
-      ) : (
-        <div className="flex gap-3">
-          <GazeGrid trail={recent.slice(-8).map((x) => x.d.gaze!)} region={g.region} />
-          <dl className="grid flex-1 grid-cols-1 gap-1.5 text-sm">
-            <Stat label="Direction" value={GAZE_WORD[g.region]} sub={`for ${Math.round(held / 1000)} s`} />
-            <Stat label="Toward screen, last min" value={pct(onScreen)} sub={`${transitions} direction changes`} />
-            <Confidence value={g.confidence} />
-          </dl>
-        </div>
-      )}
-    </Panel>
-  );
-}
-
-/** Drawn as if facing the candidate: their left appears on the viewer's right. */
-function GazeGrid({ trail, region }: { trail: NonNullable<VisualSample["gaze"]>[]; region: string }) {
-  const pos = (g: { x: number; y: number }) => ({ x: 50 + g.x * 45, y: 50 - g.y * 45 });
-  const cells: [string, number, number][] = [["up", 1, 0], ["right", 0, 1], ["center", 1, 1], ["left", 2, 1], ["down", 1, 2]];
-  return (
-    <svg viewBox="0 0 100 100" className="size-24 shrink-0 rounded-lg bg-sunken" role="img" aria-label={`Gaze: ${GAZE_WORD[region]}`}>
-      {cells.map(([r, cx, cy]) => (
-        <rect key={r} x={cx * 33.3 + 1} y={cy * 33.3 + 1} width={31.3} height={31.3} rx={3} className={r === region ? "fill-measured-soft stroke-measured" : "fill-transparent stroke-line"} strokeWidth={0.8} />
-      ))}
-      <rect x={30} y={36} width={40} height={28} rx={2} className="fill-none stroke-ink-2" strokeWidth={1} strokeDasharray="2 2" />
-      {trail.map((g, i) => {
-        const p = pos(g);
-        const last = i === trail.length - 1;
-        return <circle key={i} cx={p.x} cy={p.y} r={last ? 4 : 2} className="fill-measured" opacity={last ? 0.4 + g.confidence * 0.6 : 0.15 + (i / trail.length) * 0.3} />;
-      })}
-      <text x={50} y={97} textAnchor="middle" className="fill-muted text-[7px]">screen</text>
-    </svg>
   );
 }
 
@@ -391,6 +326,6 @@ export function TranscriptPanel({
   );
 }
 
-function Detected() {
+export function Detected() {
   return <span className="rounded bg-measured-soft px-1.5 py-px text-[0.625rem] font-semibold uppercase tracking-wide text-measured" title="Measured from the camera or microphone. Approximate.">◆ Detected</span>;
 }

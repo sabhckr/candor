@@ -4,7 +4,8 @@ import pytest
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 
-from app.models import AuditEvent, ConsentRecord
+from app.models import AuditEvent, ConsentRecord, Job
+from app.models.enums import ActorType
 from app.services import audit
 from tests.conftest import IS_PG, Staff, schedule
 
@@ -46,6 +47,43 @@ def test_consent_records_are_append_only(app_client, org_setup, db, stmt):
             db.execute(text("DELETE FROM consent_records"))
         db.commit()
     db.rollback()
+
+
+@pytest.mark.skipif(not IS_PG, reason="row-level lock modes are PostgreSQL-only")
+def test_concurrent_writers_queue_on_the_audit_chain_without_deadlocking(org_setup, db):
+    """Two requests each insert a row referencing the organisation (which takes a KEY SHARE
+    lock on it) and then append an audit event. The audit lock must queue them, not
+    deadlock them, and the chain must stay intact."""
+    import threading
+
+    from sqlalchemy.orm import Session
+
+    org_id, user_id = org_setup["org"].id, org_setup["hr"].id
+    db.commit()
+    both_inserted = threading.Barrier(2, timeout=10)
+    errors: list[BaseException] = []
+
+    def writer(n: int) -> None:
+        with Session(db.get_bind()) as s:
+            try:
+                s.add(Job(org_id=org_id, title=f"Job {n}", created_by=user_id))
+                s.flush()
+                both_inserted.wait()
+                audit.record(
+                    s, org_id=org_id, actor_type=ActorType.USER, actor_id=user_id, action=f"t.{n}"
+                )
+                s.commit()
+            except BaseException as e:  # noqa: BLE001 - reported below
+                errors.append(e)
+                s.rollback()
+
+    threads = [threading.Thread(target=writer, args=(n,)) for n in (1, 2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(20)
+    assert not errors, errors
+    assert audit.verify_chain(db, org_id) == (True, None)
 
 
 def test_security_headers_and_request_id(app_client):

@@ -50,7 +50,14 @@ from app.models.enums import ActorType, LiveSessionStatus, Provenance, SignalKin
 from app.realtime import describe, transcribe
 from app.realtime.bus import Subscription, bus
 from app.realtime.rules import Draft, RulesEngine
-from app.schemas.live import SIGNAL_MODELS, SIGNAL_SCOPE, ObservationOut, TranscriptOut
+from app.schemas.live import (
+    EITHER_SCOPE,
+    SIGNAL_MODELS,
+    SIGNAL_SCOPE,
+    ObservationOut,
+    Overlay,
+    TranscriptOut,
+)
 from app.services import audit
 from app.services.access import can_access
 from app.services.categories import ensure_categories
@@ -63,7 +70,10 @@ Role = Literal["candidate", "staff"]
 
 MAX_TEXT_BYTES = 64 * 1024
 MAX_SPEECH_BYTES = transcribe.SAMPLE_RATE * 2 * transcribe.MAX_SECONDS + 4096
-RATE_PER_SECOND = 40
+RATE_PER_SECOND = 60
+# Landmark overlay frames (for drawing over the video) are relayed, never stored, and capped
+# separately so they cannot crowd out measurements.
+OVERLAY_PER_SECOND = 15
 FUTURE_SLACK_MS = 10_000
 SPEECH_QUEUE = 20
 WINDOW_KEEP_MS = 10 * 60_000
@@ -383,6 +393,7 @@ class Connection:
         self.scopes: dict[str, bool] = {}
         self.clock_base_ms = 0
         self.gate = RateGate(RATE_PER_SECOND)
+        self.overlay_gate = RateGate(OVERLAY_PER_SECOND)
         self.rt: Runtime | None = None
         self.closed = False
         self.notified_scope: set[str] = set()
@@ -472,6 +483,11 @@ class Connection:
                 )
         elif kind == "signal" and self.peer.role == "candidate":
             await self.handle_signal(rt, msg)
+        elif kind == "signal" and msg.get("kind") == SignalKind.TURN.value:
+            # Interviewers send only their own speech start/stop, for answer timing.
+            await self.handle_signal(rt, msg)
+        elif kind == "overlay" and self.peer.role == "candidate":
+            await self.handle_overlay(rt, msg)
 
     def media_allowed(self) -> bool:
         if self.peer.role == "staff":
@@ -495,19 +511,26 @@ class Connection:
         except ValueError:
             return
         scope = SIGNAL_SCOPE[kind]
-        # Tracker status (e.g. "microphone switched off") belongs to whichever observation
-        # category it describes; either one being agreed is enough.
+        # Status reports (e.g. "microphone switched off") belong to whichever observation
+        # category they describe; either one being agreed is enough.
         allowed = self.scopes.get(scope) or (
-            kind == SignalKind.TRACKING and self.scopes.get("audio_observation")
+            kind in EITHER_SCOPE and self.scopes.get("audio_observation")
         )
         if not allowed:
-            await self.refuse(scope)
+            if self.peer.role == "candidate":
+                await self.refuse(scope)
             return
         t = self.clamp_t(msg.get("t_ms"))
         if t is None:
             return
+        raw = msg.get("data")
+        if kind == SignalKind.TURN:
+            # The speaker is whoever is connected, never what the client claims.
+            if not isinstance(raw, dict):
+                return
+            raw = {**raw, "speaker": self.peer.role}
         try:
-            data = SIGNAL_MODELS[kind].model_validate(msg.get("data")).model_dump(mode="json")
+            data = SIGNAL_MODELS[kind].model_validate(raw).model_dump(mode="json")
         except ValidationError:
             await self.send({"type": "error", "error": f"invalid {kind} sample"})
             return
@@ -522,6 +545,24 @@ class Connection:
             rt, {"type": "signal", "kind": str(kind), "t_ms": t, "data": data, "audience": "staff"}
         )
         await _emit(rt, rt.rules.feed(kind, t, data))
+
+    async def handle_overlay(self, rt: Runtime, msg: dict[str, Any]) -> None:
+        """Eye, hand and body landmark positions for drawing over the interviewer's video.
+
+        Validated like a measurement, relayed to staff, and not stored anywhere."""
+        if not self.scopes.get("visual_observation"):
+            await self.refuse("visual_observation")
+            return
+        if not self.overlay_gate.allow():
+            return
+        t = self.clamp_t(msg.get("t_ms"))
+        if t is None:
+            return
+        try:
+            data = Overlay.model_validate(msg.get("data")).model_dump(mode="json")
+        except ValidationError:
+            return
+        _publish(rt, {"type": "overlay", "t_ms": t, "data": data, "audience": "staff"})
 
     async def handle_bytes(self, raw: bytes) -> None:
         """Speech segment: <uint32 header length><JSON header><16 kHz mono int16 PCM>."""

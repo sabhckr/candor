@@ -71,6 +71,98 @@ def audio(**over: Any) -> dict[str, Any]:
     return sample
 
 
+def eyes(**over: Any) -> dict[str, Any]:
+    eye = {
+        "tracked": 1.0,
+        "openness": 0.95,
+        "aperture": 0.28,
+        "iris_x": 0.05,
+        "iris_y": -0.02,
+        "iris_px": 11.5,
+        "jitter": 0.04,
+    }
+    sample: dict[str, Any] = {
+        "state": "ok",
+        "loss_reason": None,
+        "fps": 24,
+        "resolution_ms": 42,
+        "left": eye,
+        "right": eye,
+        "blinks": 1,
+        "blink_ms": [167],
+        "closed_ms": 0,
+        "gaze_yaw": 3.5,
+        "gaze_pitch": -2.0,
+        "gaze_confidence": 0.7,
+        "dwell_ms": 4200,
+        "calibrated": False,
+        "glare": 0.01,
+        "eye_luma": 110.0,
+    }
+    sample.update(over)
+    return sample
+
+
+def direction(**over: Any) -> dict[str, Any]:
+    sample: dict[str, Any] = {
+        "state": "ok",
+        "method": "srp-phat",
+        "channels": 4,
+        "sample_rate": 48000,
+        "array": "ReSpeaker 4-mic (circular)",
+        "bearing": 12.0,
+        "spread": 20.0,
+        "confidence": 0.6,
+        "active": 0.5,
+        "side": "center",
+        "tdoa_us": 40.0,
+        "level_diff_db": 0.5,
+        "bins": [0.1] * 24,
+        "field_deg": 360,
+    }
+    sample.update(over)
+    return sample
+
+
+def device(**over: Any) -> dict[str, Any]:
+    sample: dict[str, Any] = {
+        "camera_width": 640,
+        "camera_height": 480,
+        "camera_fps": 24,
+        "mic_channels": 1,
+        "mic_sample_rate": 48000,
+        "mic_array": None,
+        "gpu": "webgl2",
+        "pipelines": [
+            {"name": "face", "state": "ok", "runs_on": "gpu", "target_fps": 24},
+            {"name": "direction", "state": "unavailable", "runs_on": "none", "target_fps": 0},
+        ],
+        "limits": ["The microphone delivers 1 channel, so sound direction cannot be measured."],
+    }
+    sample.update(over)
+    return sample
+
+
+def overlay(**over: Any) -> dict[str, Any]:
+    eye = {
+        "contour": [[0.4, 0.4], [0.42, 0.39], [0.44, 0.4]],
+        "iris": [[0.42, 0.4], [0.415, 0.4], [0.425, 0.4], [0.42, 0.395], [0.42, 0.405]],
+        "gaze": [0.1, -0.05],
+        "open": True,
+    }
+    sample: dict[str, Any] = {
+        "eyes_state": "ok",
+        "left_eye": eye,
+        "right_eye": eye,
+        "face_box": [0.3, 0.2, 0.7, 0.7],
+        "hands": [[[0.5, 0.8]] * 21],
+        "pose": [[0.5, 0.3, 0.99]] * 13,
+        "gaze_confidence": 0.7,
+    }
+    sample.update(over)
+    return sample
+
+
 class FakeTranscriber:
     engine = "fake-stt"
 
@@ -538,3 +630,272 @@ def test_recording_refused_without_agreement(client, org_setup):
         "/api/candidate/live/recordings", {"mime_type": "video/webm", "offset_ms": 0}
     )
     assert r.status_code == 403
+
+
+# ------------------------------------------------------------------ eyes, sound direction, turns
+
+
+def test_eye_and_direction_measurements_are_stored(client, org_setup, db):
+    room = Room(client)
+    sid = room.open()
+    with room.ws(sid, "staff") as staff, room.ws(sid, "candidate") as cand:
+        room.join(staff, "staff")
+        room.join(cand, "candidate")
+        cand.send_json({"type": "signal", "kind": "visual", "t_ms": 0, "data": visual(eyes=eyes())})
+        sig = until(staff, "signal")
+        assert sig["data"]["eyes"]["blink_ms"] == [167]
+        cand.send_json(
+            {"type": "signal", "kind": "audio", "t_ms": 0, "data": audio(direction=direction())}
+        )
+        assert until(staff, "signal")["data"]["direction"]["bearing"] == 12.0
+        # Pupil diameter is deliberately not part of the schema.
+        cand.send_json(
+            {
+                "type": "signal",
+                "kind": "visual",
+                "t_ms": 0,
+                "data": visual(eyes=eyes(pupil_mm=3.1)),
+            }
+        )
+        assert until(cand, "error")["error"] == "invalid visual sample"
+        cand.send_json({"type": "signal", "kind": "device", "t_ms": 0, "data": device()})
+        obs = until(staff, "observation")["observation"]
+        assert obs["title"] == "Measurement setup: camera 640×480 at 24 fps, microphone 1 channel"
+        assert "1 channel" in obs["detail"]
+    kinds = {s.kind for s in db.scalars(select(SignalSample))}
+    assert {"visual", "audio", "device"} <= kinds
+
+
+def test_measured_processing_rates_are_stored(client, org_setup, db):
+    """Per-second counted rates and per-pipeline measured rates travel with the samples."""
+    room = Room(client)
+    sid = room.open()
+    rates = {
+        "camera": 30,
+        "face": 29,
+        "hands": 15,
+        "pose": 14,
+        "face_ms": 9.5,
+        "hands_ms": 11.2,
+        "pose_ms": 8.1,
+        "latency_ms": 12.0,
+        "skipped": 1,
+    }
+    pipelines = [
+        {
+            "name": "camera",
+            "state": "ok",
+            "runs_on": "worker",
+            "target_fps": 30,
+            "measured_fps": 30.0,
+            "ms_per_frame": None,
+        },
+        {
+            "name": "face",
+            "state": "ok",
+            "runs_on": "gpu",
+            "target_fps": 30,
+            "measured_fps": 28.7,
+            "ms_per_frame": 9.5,
+        },
+    ]
+    with room.ws(sid, "staff") as staff, room.ws(sid, "candidate") as cand:
+        room.join(staff, "staff")
+        room.join(cand, "candidate")
+        cand.send_json({"type": "signal", "kind": "visual", "t_ms": 0, "data": visual(rates=rates)})
+        assert until(staff, "signal")["data"]["rates"]["face"] == 29
+        cand.send_json(
+            {"type": "signal", "kind": "device", "t_ms": 0, "data": device(pipelines=pipelines)}
+        )
+        until(staff, "observation")
+        # A negative or absurd rate is refused, not stored.
+        bad = {**rates, "face": -1}
+        cand.send_json({"type": "signal", "kind": "visual", "t_ms": 0, "data": visual(rates=bad)})
+        assert until(cand, "error")["error"] == "invalid visual sample"
+    stored = [s.data for s in db.scalars(select(SignalSample)) if s.kind == "device"]
+    assert stored[0]["pipelines"][1]["measured_fps"] == 28.7
+
+
+def test_overlay_is_relayed_to_staff_and_never_stored(client, org_setup, db):
+    room = Room(client)
+    sid = room.open()
+    with room.ws(sid, "staff") as staff, room.ws(sid, "candidate") as cand:
+        room.join(staff, "staff")
+        room.join(cand, "candidate")
+        cand.send_json({"type": "overlay", "t_ms": 10, "data": overlay(image="AAAA")})  # dropped
+        cand.send_json({"type": "overlay", "t_ms": 20, "data": overlay()})
+        msg = until(staff, "overlay")
+        assert msg["t_ms"] == 20 and len(msg["data"]["hands"][0]) == 21
+        # Staff cannot inject overlays.
+        staff.send_json({"type": "overlay", "t_ms": 30, "data": overlay()})
+        staff.send_json({"type": "ping", "t": 1})
+        until(staff, "pong")
+    assert db.scalar(select(SignalSample)) is None
+
+
+def test_gaze_direction_changes_are_stored_and_live_gaze_is_relayed(client, org_setup, db):
+    room = Room(client)
+    sid = room.open()
+    change = {
+        "direction": "left",
+        "previous": "center",
+        "confidence": 0.72,
+        "calibrated": False,
+        "yaw": 21.5,
+        "pitch": -3.0,
+        # Eyes within the head and the head, measured separately.
+        "eye_yaw": 16.0,
+        "eye_pitch": -2.0,
+        "head_yaw": 5.5,
+        "head_pitch": -1.0,
+    }
+    live = {
+        "direction": "left",
+        "since_ms": 1800,
+        "yaw": 21.5,
+        "pitch": -3.0,
+        "confidence": 0.72,
+        "screen": None,
+        "calibration_error": None,
+        "available": True,
+        "eye_yaw": 16.0,
+        "eye_pitch": -2.0,
+        "head_yaw": 5.5,
+        "head_pitch": -1.0,
+        "head_roll": 2.0,
+        "eyes_used": "both",
+        "disagreement": False,
+    }
+    blink = {
+        **live,
+        "available": False,
+        "unavailable_reason": "eyes closed (blink)",
+        "eye_yaw": None,
+    }
+    with room.ws(sid, "staff") as staff, room.ws(sid, "candidate") as cand:
+        room.join(staff, "staff")
+        room.join(cand, "candidate")
+        cand.send_json({"type": "signal", "kind": "gaze", "t_ms": 5000, "data": change})
+        assert until(staff, "signal")["data"]["direction"] == "left"
+        cand.send_json({"type": "overlay", "t_ms": 5100, "data": overlay(gaze=live)})
+        got = until(staff, "overlay")["data"]
+        assert got["gaze"]["since_ms"] == 1800
+        assert (got["gaze"]["eye_yaw"], got["gaze"]["head_yaw"]) == (16.0, 5.5)
+        # During a blink no eye direction is given, and the display says why.
+        cand.send_json({"type": "overlay", "t_ms": 5150, "data": overlay(gaze=blink)})
+        got = until(staff, "overlay")["data"]["gaze"]
+        assert got["available"] is False and got["eye_yaw"] is None
+        # Only the six directions exist: a judgement is not a direction.
+        bad = {**change, "direction": "distracted"}
+        cand.send_json({"type": "signal", "kind": "gaze", "t_ms": 5200, "data": bad})
+        assert until(cand, "error")["error"] == "invalid gaze sample"
+    rows = [s for s in db.scalars(select(SignalSample)) if s.kind == "gaze"]
+    assert [(r.t_ms, r.data["direction"]) for r in rows] == [(5000, "left")]
+    assert (rows[0].data["eye_yaw"], rows[0].data["head_yaw"]) == (16.0, 5.5)
+    # Changes of gaze direction never produce an observation.
+    assert not db.scalars(select(Observation)).all()
+
+
+def test_gaze_events_need_visual_observation_agreement(client, org_setup):
+    room = Room(client, mode="standard")
+    sid = room.open()
+    with room.ws(sid, "candidate") as cand:
+        room.join(cand, "candidate")
+        event = {"direction": "center", "confidence": 0.5, "calibrated": False}
+        cand.send_json({"type": "signal", "kind": "gaze", "t_ms": 0, "data": event})
+        assert until(cand, "rejected")["scope"] == "visual_observation"
+
+
+GAZE_CHECK = {
+    "a": {"pass": True, "left": 17.2, "right": -15.8, "up": 8.1, "down": -9.4, "head_max": 1.2},
+    "b": {
+        "pass": True,
+        "yaw_slope": -0.92,
+        "yaw_r": -0.97,
+        "head_yaw_range": 31.0,
+        "pitch_slope": -0.71,
+        "pitch_r": -0.88,
+        "head_pitch_range": 18.0,
+    },
+    "c": {
+        "pass": True,
+        "c1_head_yaw": 12.0,
+        "c1_eye_yaw": -21.0,
+        "c2_head_yaw": -13.0,
+        "c2_eye_yaw": 22.5,
+    },
+    "d": {"pass": True, "episodes": 3, "unavailable_share": 0.31, "frames": 180},
+    "gain_yaw": 1.09,
+    "gain_pitch": None,
+    "samples": 1420,
+}
+
+
+def test_gaze_check_result_is_stored_and_never_an_observation(client, org_setup, db):
+    room = Room(client)
+    sid = room.open()
+    with room.ws(sid, "staff") as staff, room.ws(sid, "candidate") as cand:
+        room.join(staff, "staff")
+        room.join(cand, "candidate")
+        cand.send_json({"type": "signal", "kind": "gaze_check", "t_ms": 9000, "data": GAZE_CHECK})
+        got = until(staff, "signal")
+        assert got["kind"] == "gaze_check"
+        assert got["data"]["a"]["pass"] is True and got["data"]["gain_yaw"] == 1.09
+        # Numbers and pass flags only: free text or a judgement about the person is refused.
+        bad = {**GAZE_CHECK, "verdict": "looked away a lot"}
+        cand.send_json({"type": "signal", "kind": "gaze_check", "t_ms": 9100, "data": bad})
+        assert until(cand, "error")["error"] == "invalid gaze_check sample"
+        # A correction outside the bounds the device can apply is refused too.
+        wild = {**GAZE_CHECK, "gain_yaw": 40}
+        cand.send_json({"type": "signal", "kind": "gaze_check", "t_ms": 9200, "data": wild})
+        assert until(cand, "error")["error"] == "invalid gaze_check sample"
+    rows = [s for s in db.scalars(select(SignalSample)) if s.kind == "gaze_check"]
+    assert [r.t_ms for r in rows] == [9000]
+    assert rows[0].data["c"]["c1_eye_yaw"] == -21.0
+    assert not db.scalars(select(Observation)).all()
+
+
+def test_gaze_check_needs_visual_observation_agreement(client, org_setup):
+    room = Room(client, mode="standard")
+    sid = room.open()
+    with room.ws(sid, "candidate") as cand:
+        room.join(cand, "candidate")
+        cand.send_json({"type": "signal", "kind": "gaze_check", "t_ms": 0, "data": GAZE_CHECK})
+        assert until(cand, "rejected")["scope"] == "visual_observation"
+
+
+def test_overlay_needs_visual_observation_agreement(client, org_setup):
+    room = Room(client, mode="standard")
+    sid = room.open()
+    with room.ws(sid, "candidate") as cand:
+        room.join(cand, "candidate")
+        cand.send_json({"type": "overlay", "t_ms": 0, "data": overlay()})
+        assert until(cand, "rejected")["scope"] == "visual_observation"
+
+
+def test_turns_are_stored_with_the_real_speaker(client, org_setup, db):
+    room = Room(client)
+    sid = room.open()
+    with room.ws(sid, "staff") as staff, room.ws(sid, "candidate") as cand:
+        room.join(staff, "staff")
+        room.join(cand, "candidate")
+        # An interviewer claiming to be the candidate is recorded as staff.
+        staff.send_json(
+            {
+                "type": "signal",
+                "kind": "turn",
+                "t_ms": 100,
+                "data": {"speaker": "candidate", "speaking": False},
+            }
+        )
+        # Interviewers may send nothing but their own turns.
+        staff.send_json({"type": "signal", "kind": "visual", "t_ms": 0, "data": visual()})
+        cand.send_json({"type": "signal", "kind": "turn", "t_ms": 900, "data": {"speaking": True}})
+        # Both reach the interviewer; they come from two connections, so in either order.
+        got = [until(staff, "signal")["data"] for _ in range(2)]
+        assert sorted(got, key=lambda d: d["speaker"]) == [
+            {"speaker": "candidate", "speaking": True},
+            {"speaker": "staff", "speaking": False},
+        ]
+    rows = sorted(db.scalars(select(SignalSample)), key=lambda r: r.t_ms)
+    assert [(r.kind, r.data["speaker"]) for r in rows] == [("turn", "staff"), ("turn", "candidate")]

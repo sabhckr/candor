@@ -1614,7 +1614,7 @@ export interface components {
          * SignalKind
          * @enum {string}
          */
-        SignalKind: "visual" | "audio" | "tracking";
+        SignalKind: "visual" | "audio" | "tracking" | "device" | "turn" | "gaze" | "gaze_check";
         /** SignalOut */
         SignalOut: {
             kind: components["schemas"]["SignalKind"];

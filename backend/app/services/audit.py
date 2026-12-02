@@ -2,7 +2,7 @@
 
 Each event commits (via HMAC keyed with CANDOR_SECRET_KEY) to the previous event's hash
 within the same organisation, so deleting or editing a row breaks `verify_chain`.
-Writers serialise on the organisation row (SELECT ... FOR UPDATE on PostgreSQL).
+Writers serialise on the organisation row (SELECT ... FOR NO KEY UPDATE on PostgreSQL).
 """
 
 from __future__ import annotations
@@ -64,7 +64,13 @@ def record(
     details: dict[str, Any] | None = None,
 ) -> AuditEvent:
     """Append an event. The caller commits (so the event lands with the change it describes)."""
-    db.execute(select(Organization.id).where(Organization.id == org_id).with_for_update())
+    # NO KEY UPDATE, not UPDATE: audit writers still queue one at a time, but the lock does
+    # not conflict with the KEY SHARE locks that inserting rows referencing the organisation
+    # takes. With plain FOR UPDATE, two requests that each inserted such a row and then
+    # wrote an audit event waited on each other (a deadlock).
+    db.execute(
+        select(Organization.id).where(Organization.id == org_id).with_for_update(key_share=True)
+    )
     last = db.execute(
         select(AuditEvent.seq, AuditEvent.hash)
         .where(AuditEvent.org_id == org_id)

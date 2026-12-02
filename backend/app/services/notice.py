@@ -6,6 +6,10 @@ version string; consent records pin the exact version and SHA-256 the candidate 
 Since 2026-12.2 the notice is a single consolidated agreement: the candidate agrees to all
 listed categories at once or asks for an alternative interview. It lists only monitoring
 that this build actually performs; new categories require a new version and re-agreement.
+
+2026-12.3 describes the eye measurements (eyelid opening, blinks, iris position, gaze
+estimate, optional calibration), the live landmark overlay, sound direction from
+multichannel microphones and turn-taking timing.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from sqlalchemy.orm import Session
 from app.models import MonitoringNotice
 from app.schemas import NoticeOut
 
-CURRENT_VERSION = "2026-12.2"
+CURRENT_VERSION = "2026-12.3"
 
 NOTICE_BODY: dict[str, Any] = {
     "format": "consolidated",
@@ -55,16 +59,27 @@ NOTICE_BODY: dict[str, Any] = {
             "title": "Visual observation",
             "what": "Your browser analyses your camera image on your own device to measure "
             "whether your face and upper body are in view, approximate head angle and gaze "
-            "direction, posture changes, and hand movement and visibility. Only these "
-            "numbers are sent, not extra images.",
+            "direction, posture changes, and hand movement and visibility. It also measures "
+            "your eyes: how open your eyelids are, when you blink and for how long, and where "
+            "each iris sits, from which the centre of the pupil and your gaze direction are "
+            "estimated. Pupil size is not measured. Only these numbers are sent, not extra "
+            "images. While you are in the room, the positions of eye, hand and upper-body "
+            "points are also sent live so they can be drawn over the video your interviewers "
+            "already see; these positions are not stored. You can optionally calibrate the "
+            "gaze estimate by looking at five dots; the calibration stays on your device.",
             "purpose": "To give interviewers a factual timeline of what was visible, for "
             "example when your camera view was interrupted.",
         },
         {
             "key": "audio_observation",
             "title": "Audio observation",
-            "what": "Speech activity, pauses and background sound level, measured on your device.",
-            "purpose": "To note technical audio problems and pauses alongside the transcript.",
+            "what": "Speech activity, pauses and background sound level, measured on your "
+            "device, and the time between an interviewer finishing speaking and you starting. "
+            "If your microphone has several channels, the approximate direction sound arrives "
+            "from is also measured on your device. Most microphones have one channel, and "
+            "then direction is not measured.",
+            "purpose": "To note technical audio problems, pauses and response timing alongside "
+            "the transcript.",
         },
         {
             "key": "ai_descriptions",
@@ -91,12 +106,20 @@ NOTICE_BODY: dict[str, Any] = {
         "Nothing starts until you agree and press Join in the interview room. Your camera "
         "and microphone stop when you leave, and your browser always shows when they are on.",
         "We do not look at your other tabs, applications, files, devices or network.",
+        "Eye, blink, pupil, gaze and sound-direction measurements are never used to judge "
+        "stress, attention, tiredness or whether anyone helped you. They are shown to "
+        "interviewers as numbers with their uncertainty, and nothing is concluded from them.",
     ],
     "limits": [
         "Webcam gaze and pose estimates are approximate. They vary with camera position, "
         "lighting, glasses, disability, cultural norms and individual habits.",
         "Tracking can be unavailable at times (for example in poor light). The interviewer "
         "sees this as 'unavailable', not as a problem with you.",
+        "Eye measurements are less reliable with glasses, reflections, low light, distance "
+        "from the camera and head turns. Blink timing is limited by the camera's frame rate, "
+        "and a normal webcam cannot measure pupil size.",
+        "Sound direction needs a microphone with two or more channels and is approximate; "
+        "rooms reflect sound, so it can point the wrong way.",
     ],
     "access": (
         "The interviewers assigned to your interview and the hiring organisation's HR team. "

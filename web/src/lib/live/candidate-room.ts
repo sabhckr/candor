@@ -4,15 +4,21 @@
  * Nothing starts until the candidate presses Join, and each measurement starts only if
  * the agreement in force covers it (the server re-checks every message). Leaving,
  * withdrawing, the interviewer ending the session, the agreement changing or the page
- * closing stops every device, tracker and upload. */
+ * closing stops every device, tracker and upload.
+ *
+ * Camera lifecycle: the room owns one hidden processing <video> for the whole session, so
+ * measurement never depends on what React renders. The visible self-view binds to the
+ * current stream separately. If the camera disconnects, the room tries to reconnect it and
+ * swaps the new track into the call and the trackers. */
 
 import { api } from "@/lib/api";
+import { AcousticTracker, type AcousticInfo } from "./acoustic";
 import { AudioMeter, speechFrame } from "./audio";
-import type { Scopes, ServerMessage, TrackerState, TrackingEvent } from "./protocol";
+import type { DeviceReport, GazeCheck, Overlay, PipelineInfo, Scopes, ServerMessage, TrackerState, TrackingEvent } from "./protocol";
 import { SessionRecorder } from "./recorder";
 import { Mesh, type RemoteMedia } from "./rtc";
 import { LiveSocket } from "./socket";
-import { VisionTracker } from "./vision";
+import { gpuSupport, VisionTracker } from "./vision";
 
 export interface CandidateLive {
   session_id: string | null;
@@ -21,7 +27,7 @@ export interface CandidateLive {
   ice_servers: RTCIceServer[];
 }
 
-export type Part = "face" | "hands" | "pose" | "audio" | "recording" | "transcript";
+export type Part = "face" | "eyes" | "hands" | "pose" | "audio" | "direction" | "recording" | "transcript";
 export type PartState = TrackerState | "starting";
 
 export interface RoomSnapshot {
@@ -33,7 +39,13 @@ export interface RoomSnapshot {
   local: MediaStream | null;
   camera: boolean;
   mic: boolean;
+  /** Set when the microphone is on but the system delivers no sound. */
+  micSilent: boolean;
+  cameraLost: boolean;
   parts: Partial<Record<Part, PartState>>;
+  calibration: { state: "none" | "running" | "done" | "failed"; error: number | null };
+  /** The optional guided gaze check (its result is also sent to the interviewers). */
+  gazeCheck: { state: "none" | "running" | "scoring" | "done" | "failed"; result: GazeCheck | null };
 }
 
 const initial: RoomSnapshot = {
@@ -45,8 +57,15 @@ const initial: RoomSnapshot = {
   local: null,
   camera: true,
   mic: true,
+  micSilent: false,
+  cameraLost: false,
   parts: {},
+  calibration: { state: "none", error: null },
+  gazeCheck: { state: "none", result: null },
 };
+
+const VIDEO: MediaTrackConstraints = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } };
+const OVERLAY_HZ = 12;
 
 export class CandidateRoom {
   private snap: RoomSnapshot = initial;
@@ -55,9 +74,13 @@ export class CandidateRoom {
   private stream: MediaStream | null = null;
   private vision: VisionTracker | null = null;
   private audio: AudioMeter | null = null;
+  private acoustic: AcousticTracker | null = null;
+  private acousticInfo: AcousticInfo | null = null;
   private recorder: SessionRecorder | null = null;
-  private pinger: number | null = null;
+  private timers: number[] = [];
   private stopped = false;
+  private reconnecting = false;
+  private overlaySentAt = -Infinity;
 
   constructor(
     private csrf: string,
@@ -77,7 +100,7 @@ export class CandidateRoom {
   }
 
   /** Join the room: turn on the devices the agreement covers, connect, start measuring. */
-  async join(selfView: HTMLVideoElement) {
+  async join() {
     try {
       const live = await api<CandidateLive>("/api/candidate/live");
       if (!live.open || !live.session_id) throw new Error("The interview room isn’t open yet.");
@@ -86,12 +109,20 @@ export class CandidateRoom {
       this.set({ scopes });
 
       this.stream = await navigator.mediaDevices.getUserMedia({
-        video: scopes.live_video ? { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } } : false,
-        audio: scopes.live_audio ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true } : false,
+        video: scopes.live_video ? VIDEO : false,
+        audio: scopes.live_audio
+          ? {
+              // Prefer the system's default input (e.g. a headset). Without this Chrome can
+              // reuse a per-site choice, such as a built-in mic that is switched off.
+              deviceId: { ideal: "default" },
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            }
+          : false,
       });
       if (this.stopped) return this.teardown();
-      selfView.srcObject = this.stream;
-      await selfView.play().catch(() => undefined);
+      this.watchTracks();
       this.set({ local: this.stream });
 
       const socket = new LiveSocket(live.session_id, "candidate", this.csrf);
@@ -108,9 +139,9 @@ export class CandidateRoom {
       mesh.start(welcome.peers);
       socket.on((m) => this.handle(m));
       this.set({ status: "live", scopes: welcome.scopes });
-      this.pinger = window.setInterval(() => socket.ping(), 15_000);
+      this.every(15_000, () => socket.ping());
       socket.ping();
-      await this.startMeasurement(welcome.scopes, selfView);
+      await this.startMeasurement(welcome.scopes);
     } catch (e) {
       const message =
         e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "SecurityError")
@@ -123,34 +154,136 @@ export class CandidateRoom {
     }
   }
 
-  private async startMeasurement(scopes: Scopes, selfView: HTMLVideoElement) {
+  private every(ms: number, fn: () => void) {
+    this.timers.push(window.setInterval(fn, ms));
+  }
+
+  private watchTracks() {
+    const stream = this.stream;
+    if (!stream) return;
+    for (const t of stream.getVideoTracks()) t.addEventListener("ended", () => void this.reconnectCamera(), { once: true });
+    for (const t of stream.getAudioTracks()) {
+      // The system muted the input (e.g. a hardware switch or another app took it).
+      t.addEventListener("mute", () => {
+        if (!this.snap.mic || this.stopped) return;
+        this.set({ micSilent: true });
+        this.signal("tracking", { tracker: "microphone", state: "unavailable", reason: "delivering no sound (muted by the system or device)" });
+      });
+      t.addEventListener("unmute", () => {
+        if (!this.snap.micSilent || this.stopped) return;
+        this.set({ micSilent: false });
+        this.signal("tracking", { tracker: "microphone", state: "resumed" });
+      });
+      if (t.muted) queueMicrotask(() => t.dispatchEvent(new Event("mute")));
+    }
+  }
+
+  private async reconnectCamera() {
+    if (this.stopped || this.reconnecting || !this.stream) return;
+    this.reconnecting = true;
+    this.set({ cameraLost: true });
+    this.signal("tracking", { tracker: "camera", state: "unavailable", reason: "the camera disconnected" });
+    for (const wait of [500, 1500, 4000]) {
+      await new Promise((r) => setTimeout(r, wait));
+      if (this.stopped || !this.stream) break;
+      try {
+        const fresh = await navigator.mediaDevices.getUserMedia({ video: VIDEO });
+        const track = fresh.getVideoTracks()[0];
+        if (this.stopped) {
+          track.stop();
+          break;
+        }
+        for (const old of this.stream.getVideoTracks()) this.stream.removeTrack(old);
+        this.stream.addTrack(track);
+        track.enabled = this.snap.camera;
+        track.addEventListener("ended", () => void this.reconnectCamera(), { once: true });
+        await this.mesh?.replaceTrack(track);
+        // A new MediaStream object so every view rebinds to the new track.
+        const next: MediaStream = new MediaStream(this.stream.getTracks());
+        this.stream = next;
+        this.vision?.setTrack(track);
+        this.set({ local: next, cameraLost: false });
+        this.signal("tracking", { tracker: "camera", state: "resumed" });
+        this.reconnecting = false;
+        return;
+      } catch {
+        // try again after a longer wait
+      }
+    }
+    this.reconnecting = false;
+  }
+
+  private async startMeasurement(scopes: Scopes) {
     const socket = this.socket;
     const stream = this.stream;
     if (!socket || !stream) return;
     const tracking = (e: TrackingEvent) => this.signal("tracking", e);
+    let visionReady: Promise<void> = Promise.resolve();
 
-    if (scopes.visual_observation && stream.getVideoTracks().length) {
-      for (const p of ["face", "hands", "pose"] as const) this.part(p, "starting");
-      const vision = new VisionTracker(selfView, {
+    const camera = stream.getVideoTracks()[0];
+    if (scopes.visual_observation && camera) {
+      for (const p of ["face", "eyes", "hands", "pose"] as const) this.part(p, "starting");
+      const vision = new VisionTracker(camera, {
         onSample: (s) => {
           this.signal("visual", s);
-          this.set({ parts: { ...this.snap.parts, face: s.trackers.face, hands: s.trackers.hands, pose: s.trackers.pose } });
+          this.set({
+            parts: {
+              ...this.snap.parts,
+              face: s.trackers.face,
+              hands: s.trackers.hands,
+              pose: s.trackers.pose,
+              eyes: s.eyes ? (s.eyes.state === "ok" ? "ok" : "unavailable") : this.snap.parts.eyes,
+            },
+          });
         },
         onTracking: tracking,
+        // Landmark positions for the interviewer's overlay: relayed, never stored. Sent as
+        // the worker produces them (not on a page timer, which background tabs throttle).
+        onOverlay: (data, at) => this.relayOverlay(data, at),
+        // Timed by the frame that first showed the new direction, on the server's clock.
+        onGaze: (event, at) => {
+          if (!this.socket || !this.snap.camera) return;
+          this.signal("gaze", event, Math.max(0, Math.round(this.socket.now() - (performance.now() - at))));
+        },
       });
       this.vision = vision;
-      vision.start().catch(() => {
-        for (const p of ["face", "hands", "pose"] as const) this.part(p, "unavailable");
+      visionReady = vision.start().catch(() => {
+        for (const p of ["face", "eyes", "hands", "pose"] as const) this.part(p, "unavailable");
         tracking({ tracker: "face", state: "unavailable", reason: "tracking could not start in this browser" });
       });
     }
 
+    const mic = stream.getAudioTracks()[0];
     const wantAudio = scopes.audio_observation || scopes.transcription;
-    if (wantAudio && stream.getAudioTracks().length) {
+    if (wantAudio && mic) {
+      if (scopes.audio_observation) {
+        this.part("direction", "starting");
+        const acoustic = new AcousticTracker(mic);
+        this.acoustic = acoustic;
+        try {
+          this.acousticInfo = await acoustic.start();
+          this.part("direction", this.acousticInfo.state === "unavailable" ? "unavailable" : "ok");
+          if (this.acousticInfo.state === "unavailable") {
+            tracking({ tracker: "direction", state: "unavailable", reason: (this.acousticInfo.reason ?? "").slice(0, 120) });
+          } else {
+            tracking({ tracker: "direction", state: "started" });
+          }
+        } catch {
+          this.acoustic = null;
+          this.part("direction", "unavailable");
+          tracking({ tracker: "direction", state: "unavailable", reason: "sound direction could not start" });
+        }
+      }
       const audio = new AudioMeter(stream, {
         now: () => socket.now(),
-        onSample: scopes.audio_observation ? (s) => this.signal("audio", s) : undefined,
+        onSample: scopes.audio_observation
+          ? (s) => {
+              const direction = this.acoustic?.summary();
+              this.signal("audio", direction ? { ...s, direction } : s);
+            }
+          : undefined,
         onUtterance: scopes.transcription ? (a, b, pcm) => socket.sendBinary(speechFrame(a, b, pcm)) : undefined,
+        onTurn: scopes.audio_observation ? (speaking, t) => this.signal("turn", { speaking }, t) : undefined,
       });
       this.audio = audio;
       if (scopes.audio_observation) this.part("audio", "starting");
@@ -178,13 +311,67 @@ export class CandidateRoom {
         this.part("recording", "unavailable");
       }
     }
+
+    // Report the measurement setup once a few seconds of measured rates exist.
+    await visionReady;
+    window.setTimeout(() => this.reportDevice(), 6000);
   }
 
-  private signal(kind: "visual" | "audio" | "tracking", data: unknown) {
+  private relayOverlay(data: Overlay, at: number) {
+    if (!this.socket || !this.snap.camera || !this.snap.scopes.visual_observation) return;
+    const now = performance.now();
+    if (now - this.overlaySentAt < 1000 / OVERLAY_HZ) return;
+    this.overlaySentAt = now;
+    // Capture time of the frame, on the server's clock, so it lines up with the video.
+    const t = Math.max(0, Math.round(this.socket.now() - (now - at)));
+    this.socket.send({ type: "overlay", t_ms: t, data });
+  }
+
+  private reportDevice() {
+    if (this.stopped || !this.stream) return;
+    const s = this.snap.scopes;
+    if (!s.visual_observation && !s.audio_observation) return;
+    const cam = this.stream.getVideoTracks()[0]?.getSettings() ?? {};
+    const mic = this.stream.getAudioTracks()[0]?.getSettings() ?? {};
+    const ac = this.acousticInfo;
+    const gpu = gpuSupport();
+    const pipelines: PipelineInfo[] = [...(this.vision?.pipelines() ?? [])];
+    if (this.audio) pipelines.push({ name: "audio", state: "ok", runs_on: "audio-thread", target_fps: 50, measured_fps: this.audio.framesPerSecond() });
+    if (ac) pipelines.push({ name: "direction", state: ac.state === "unavailable" ? "unavailable" : "ok", runs_on: ac.state === "unavailable" ? "none" : "worker", target_fps: ac.state === "unavailable" ? 0 : 23 });
+    if (s.transcription) pipelines.push({ name: "transcription", state: "ok", runs_on: "server", target_fps: 0 });
+
+    const limits: string[] = ["A webcam cannot measure pupil size; the pupil centre is estimated from the iris."];
+    const w = cam.width ?? 0;
+    // Measured eye-tracking rate (counted in the worker), not the camera's nominal rate.
+    const eyeFps = pipelines.find((p) => p.name === "eyes")?.measured_fps ?? null;
+    if (w && w < 640) limits.push(`Camera resolution ${w}×${cam.height ?? 0} limits eye detail.`);
+    if (eyeFps !== null && eyeFps > 0 && eyeFps < 20) {
+      limits.push(`Eyes measured at about ${Math.round(eyeFps)} frames per second: blink durations are accurate to about ±${Math.round(500 / eyeFps)} ms.`);
+    }
+    if (gpu === "none") limits.push("No GPU acceleration in this browser, so tracking runs on the CPU at lower rates.");
+    else if (pipelines.some((p) => p.runs_on === "cpu")) limits.push("Some tracking fell back to the CPU, so it runs at a lower rate.");
+    if (ac?.reason) limits.push(ac.reason);
+
+    const report: DeviceReport = {
+      camera_width: cam.width ?? 0,
+      camera_height: cam.height ?? 0,
+      camera_fps: Math.round((cam.frameRate ?? 0) * 10) / 10,
+      mic_channels: ac?.channels ?? mic.channelCount ?? (this.stream.getAudioTracks().length ? 1 : 0),
+      mic_sample_rate: mic.sampleRate ?? ac?.sampleRate ?? 0,
+      mic_array: ac?.array ?? null,
+      gpu,
+      pipelines: pipelines.slice(0, 10),
+      limits: limits.slice(0, 8).map((l) => l.slice(0, 200)),
+    };
+    this.signal("device", report);
+  }
+
+  private signal(kind: "visual" | "audio" | "tracking" | "device" | "turn" | "gaze" | "gaze_check", data: unknown, at?: number) {
     if (this.stopped) return;
     const s = this.snap.scopes;
-    if (kind === "tracking" && !s.visual_observation && !s.audio_observation) return;
-    this.socket?.send({ type: "signal", kind, t_ms: this.socket.now(), data });
+    if ((kind === "tracking" || kind === "device") && !s.visual_observation && !s.audio_observation) return;
+    if (kind === "turn" && !s.audio_observation) return;
+    this.socket?.send({ type: "signal", kind, t_ms: at ?? this.socket.now(), data });
   }
 
   private handle(m: ServerMessage) {
@@ -201,7 +388,12 @@ export class CandidateRoom {
     if (!scopes.visual_observation && this.vision) {
       this.vision.stop();
       this.vision = null;
-      for (const p of ["face", "hands", "pose"] as const) this.part(p, null);
+      for (const p of ["face", "eyes", "hands", "pose"] as const) this.part(p, null);
+    }
+    if (!scopes.audio_observation && this.acoustic) {
+      this.acoustic.stop();
+      this.acoustic = null;
+      this.part("direction", null);
     }
     if (!scopes.audio_observation && !scopes.transcription && this.audio) {
       this.audio.stop();
@@ -216,6 +408,60 @@ export class CandidateRoom {
     }
   }
 
+  // ---------------------------------------------------------------- calibration
+
+  get canCalibrate(): boolean {
+    return this.vision !== null && this.snap.camera;
+  }
+
+  startCalibration() {
+    this.set({ calibration: { state: "running", error: null } });
+  }
+
+  calibrationTarget(sx: number, sy: number) {
+    this.vision?.calibrationTarget(sx, sy);
+  }
+
+  async finishCalibration(aspect: number) {
+    const fit = (await this.vision?.finishCalibration(aspect)) ?? null;
+    if (this.stopped) return;
+    this.set({ calibration: fit ? { state: "done", error: fit.error } : { state: "failed", error: null } });
+  }
+
+  cancelCalibration() {
+    this.vision?.cancelCalibration();
+    this.set({ calibration: { state: this.vision?.calibrated ? "done" : "none", error: this.snap.calibration.error } });
+  }
+
+  // ---------------------------------------------------------------- guided gaze check
+
+  startGazeCheck() {
+    this.set({ gazeCheck: { state: "running", result: null } });
+  }
+
+  /** The step the candidate is following now (null between steps, while the next prompt shows). */
+  gazeCheckStep(id: string | null) {
+    this.vision?.checkStep(id);
+  }
+
+  async finishGazeCheck() {
+    this.set({ gazeCheck: { state: "scoring", result: null } });
+    const out = (await this.vision?.finishCheck()) ?? null;
+    if (this.stopped) return;
+    if (!out) return this.set({ gazeCheck: { state: "failed", result: null } });
+    // A new eye correction makes an earlier screen calibration out of date: it was cleared.
+    if (out.calibrationCleared) this.set({ calibration: { state: "none", error: null } });
+    this.set({ gazeCheck: { state: "done", result: out.result } });
+    this.signal("gaze_check", out.result);
+  }
+
+  cancelGazeCheck() {
+    this.vision?.cancelCheck();
+    this.set({ gazeCheck: { state: "none", result: null } });
+  }
+
+  // ---------------------------------------------------------------- controls
+
   setCamera(on: boolean) {
     for (const t of this.stream?.getVideoTracks() ?? []) t.enabled = on;
     if (this.vision) this.vision.paused = !on;
@@ -226,8 +472,9 @@ export class CandidateRoom {
   setMic(on: boolean) {
     for (const t of this.stream?.getAudioTracks() ?? []) t.enabled = on;
     this.audio?.setPaused(!on);
+    this.acoustic?.setPaused(!on);
     this.signal("tracking", { tracker: "microphone", state: on ? "resumed" : "stopped" } satisfies TrackingEvent);
-    this.set({ mic: on });
+    this.set({ mic: on, micSilent: on ? this.snap.micSilent : false });
   }
 
   leave() {
@@ -243,12 +490,14 @@ export class CandidateRoom {
   /** Switch every device, tracker, upload and connection off. Idempotent. */
   teardown() {
     this.stopped = true;
-    if (this.pinger !== null) clearInterval(this.pinger);
-    this.pinger = null;
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
     this.vision?.stop();
     this.vision = null;
     this.audio?.stop();
     this.audio = null;
+    this.acoustic?.stop();
+    this.acoustic = null;
     void this.recorder?.stop();
     this.recorder = null;
     this.mesh?.close();

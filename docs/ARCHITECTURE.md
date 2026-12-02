@@ -282,20 +282,48 @@ Principles: **agreement-gated, on device first, provenance on every output, huma
 | Stage | Where | What it produces | Gate |
 | --- | --- | --- | --- |
 | Face, gaze, head pose, blinks | candidate browser, MediaPipe Face Landmarker (GPU, CPU fallback) | face visible %, faces, image quality; head yaw/pitch/roll from landmark geometry; approximate gaze region (centre / their left / their right / up / down) from iris position and head pose, with confidence; direction changes | `visual_observation` |
+| Eyes (ocular) | same face model (478 points with irises), its own pipeline at up to 30 fps | per eye: eyelid opening relative to the person's own open-eye baseline, raw aspect ratio, iris (pupil-centre estimate) position in the eye opening, iris size in pixels, tracking jitter; blinks with durations (resolution = frame interval), closures ≥ 0.5 s; gaze angles from head pose + iris (One-Euro smoothed), dwell time, optional 5-point screen calibration with its residual error; eye-region brightness and glare share; plain-language loss reason (no face, turned away, too small, too dark, reflections). **Pupil size is not measured.** | `visual_observation` |
 | Hands | MediaPipe Hand Landmarker | per hand (the candidate's own left/right): visibility, activity, movement bursts ("gestures"), recent path, region (face / torso / lower / edge) | `visual_observation` |
 | Posture and body | MediaPipe Pose Landmarker (lite) | shoulders visible, shoulder tilt, centre, scale (distance proxy) | `visual_observation` |
-| Audio | candidate browser, AudioWorklet + energy VAD with adaptive noise floor | level, peak, background level, speech fraction, clipping, current pause | `audio_observation` |
+| Audio | candidate browser, AudioWorklet + energy VAD with adaptive noise floor | level, peak, background level, speech fraction, clipping, current pause; speech start/stop (turn) events | `audio_observation` |
+| Sound direction | candidate browser: second capture of the same microphone with processing off → multichannel AudioWorklet → MessagePort → Web Worker (`acoustic.worker.ts`) | GCC-PHAT TDOA and SRP-PHAT beamforming over a known array profile → bearing, spread, confidence, radar bins; unknown stereo → side only (TDOA + level difference); one channel or duplicated channels → unavailable with the hardware reason. Not opened at all when the mic reports one channel. | `audio_observation` |
+| Answer timing | staff browser VAD (turn events only, no audio leaves the device) + candidate turns | latency from an interviewer's turn (≥ 0.8 s) ending to the candidate starting; overlaps counted separately | `audio_observation` |
+| Eye-in-head and head pose | vision worker (`ocular.ts`) on every face frame | **two separate measurements.** Eyes: each eye's iris centre (pupil-centre estimate) and upper lid measured against its corners in the head's own 3D frame (landmarks rotated so the head faces forward, so a head turn alone does not register as eye movement), relative to that eye's own resting position (median while facing the camera, frozen for calibration); both eyes combined by reliability, one eye alone with lower confidence, disagreement (> 12° / 10°) not averaged. Head: yaw, pitch, roll from landmark geometry. Gaze relative to the camera = head + eyes. Blinks: no direction (shown as unavailable). Drawn as separate HEAD (blue, from the nose) and EYE (orange, from each iris) vectors | `visual_observation` |
+| Guided gaze check | candidate browser (`gaze-check.ts`, `GazeCheckOverlay`), optional, about a minute | on-screen dot and one instruction at a time; every face frame of each step is recorded in the worker (eye-in-head before correction, head, availability), steps scored against a centre reference: **A** eyes only, head still (eye angle moves the right way, head barely); **B** eyes on a dot while the head turns and nods (eye angle against head angle should have slope −1); **C** head and eyes in opposite directions (opposite signs); **D** slow blinks (gaze unavailable while closed). B's slope gives an eye-angle gain (1/−slope, only when r ≤ −0.6 and the head moved ≥ 8°, clamped 0.7–2.5) applied for the rest of the session; a changed gain clears an earlier screen calibration. The result (numbers and pass flags only, `null` = not enough data) is one `gaze_check` signal shown in the HR "Gaze tracking check" panel; never an observation | `visual_observation` |
+| Gaze direction | vision worker (`gaze.ts` `GazeClassifier`) on every face frame | CENTER / LEFT / RIGHT / UP / DOWN / UNKNOWN (the candidate's own sides): from head + eye-in-head angles (±18° yaw, ±15° pitch = center), or from the calibrated screen point when calibrated. A change needs 150 ms of agreement; UNKNOWN needs 300 ms of tracking loss or confidence < 0.3; blinks give no direction (closures ≥ 300 ms are stored as unknown). Each change is a `gaze` signal timed by the first frame that showed it (stored, replayed, drawn on the timeline); never becomes an observation | `visual_observation` |
+| Landmark overlay | candidate browser → socket → staff, 12 Hz, **never stored** | eye contours, iris points, current gaze (direction, held time, angles, confidence, calibrated screen point and its error), loss reason, hand and upper-body skeletons; drawn over the original video (never replacing it), aligned using the WebRTC jitter-buffer delay and interpolated between frames ≤ 250 ms apart (positions only, no extrapolation); the gaze vector starts between the irises and is scaled by the distance between the eyes, so it stays attached as the head moves | `visual_observation` |
+| Device capabilities | candidate browser, once after start | camera size/fps, mic channels/rate/array profile, WebGL, each pipeline's processor (GPU/CPU/audio thread/worker/server) and rate, plain statements of hardware limits | either observation scope |
 | Transcription | server, faster-whisper `base.en` int8 on CPU (one worker) | timestamped segments with confidence | `transcription` |
 | Rules | server (`app/realtime/rules.py`) | **detected** observations when a stated threshold holds for a stated time (face not in view ≥ 5 s, more than one face ≥ 3 s, gaze away ≥ 6 s with confidence ≥ threshold, head turned ≥ 5 s, long pause, clipping, background noise, slow tracking, tracker state, camera/microphone switched off); **needs verification** for patterns (recurring glances, repeatedly out of view) | per category |
 | AI descriptions | server, Claude (`claude-opus-5-5`, structured JSON output), once a minute | plain-language summary of the last window's **numbers and transcript only** (no images, no audio) | `ai_descriptions`; off without an API key |
 
-* **Raw video never leaves the browser for analysis.** Only per-second numbers are sent.
+* **Raw video never leaves the browser for analysis.** Only per-second numbers are sent,
+  plus the live landmark overlay, which the server validates, relays and discards.
+* **Rendering is separate from inference.** All vision models run in one worker
+  (`vision.worker.ts` → `vision-engine.ts`), fed by a `MediaStreamTrackProcessor` on the
+  existing camera track (fallback: one hidden video sampled with
+  `requestVideoFrameCallback`). Only the newest frame is processed; superseded frames are
+  counted as skipped. `FrameScheduler` runs face/eyes first and fits hands and pose into the
+  rest of the frame budget, each with a minimum rate. Measured (counted) rates per pipeline
+  are reported, never targets. Sound direction runs in its own worker fed from the audio
+  thread. Every output carries the camera's capture time mapped to the session clock.
+* **Camera lifecycle.** One camera stream for the call, the self-view and measurement. A
+  disconnected camera is re-acquired and swapped into the call
+  (`RTCRtpSender.replaceTrack`) and the vision worker (`setTrack`). A system-muted
+  microphone is reported to both sides.
+* **Eye, blink, pupil, gaze and sound-direction numbers never become observations about
+  the person.** The only eye rule reports that eye measurement was *unavailable*; sound
+  direction and answer timing produce no observations at all, and none of them is sent to
+  the AI describer.
 * **One wording guardrail** (`app/services/guardrails.py`) covers rule text, AI output
   (discarded if it matches), category labels and interviewer notes: nothing about honesty,
   deception, cheating, intelligence, confidence, nervousness, emotion, stress or
   personality.
-* **Directions are the candidate's own** ("toward their left"); the HR gaze grid and head
-  glyph are drawn as seen facing the candidate.
+* **Directions are the candidate's own** ("toward their left"); the HR gaze panel's screen
+  diagram and head glyph are drawn as seen facing the candidate, like the video.
+* **Calibrated vs approximate gaze is always labelled.** Without calibration the panel and
+  video label say "approx." and no screen point is drawn. A screen point appears only after
+  calibration with an error ≤ 20% of the screen width, with that error drawn as a ring.
 * **Episodes are reported when they end** (or every 120 s while ongoing), with start, end,
   duration and confidence. The live panels show the current state in the meantime.
 * **Unavailable is explicit.** Every panel says why it has nothing: not covered by the

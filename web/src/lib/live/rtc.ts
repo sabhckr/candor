@@ -114,6 +114,46 @@ export class Mesh {
     this.emit();
   }
 
+  /** Swap a local track (e.g. a camera reconnected) without renegotiating. */
+  async replaceTrack(track: MediaStreamTrack) {
+    for (const pc of this.pcs.values()) {
+      const sender = pc.getSenders().find((x) => x.track?.kind === track.kind || (!x.track && x.dtmf === null && track.kind === "video"));
+      await sender?.replaceTrack(track).catch(() => undefined);
+    }
+  }
+
+  /** Estimated delay between capture and display of a peer's video: jitter buffer plus
+   * half the round trip. Null when the browser doesn't report it yet. */
+  private prevVideo = new Map<string, { buffer: number; emitted: number; frames: number; t: number }>();
+
+  /** Received video from a peer, measured between this call and the previous one:
+   * frames rendered per second, and how far the displayed video lags capture (jitter buffer
+   * plus half the round trip). Null fields were not measurable. */
+  async videoStats(peerId: string): Promise<{ delayMs: number | null; fps: number | null }> {
+    const pc = this.pcs.get(peerId);
+    if (!pc) return { delayMs: null, fps: null };
+    const stats = await pc.getStats();
+    let inbound: { buffer: number; emitted: number; frames: number; t: number } | null = null;
+    let rtt: number | null = null;
+    stats.forEach((r) => {
+      if (r.type === "inbound-rtp" && r.kind === "video") {
+        inbound = { buffer: r.jitterBufferDelay ?? 0, emitted: r.jitterBufferEmittedCount ?? 0, frames: r.framesDecoded ?? 0, t: r.timestamp };
+      }
+      if (r.type === "candidate-pair" && r.state === "succeeded" && r.nominated && typeof r.currentRoundTripTime === "number") {
+        rtt = r.currentRoundTripTime * 1000;
+      }
+    });
+    if (!inbound) return { delayMs: null, fps: null };
+    const now = inbound as { buffer: number; emitted: number; frames: number; t: number };
+    const prev = this.prevVideo.get(peerId);
+    this.prevVideo.set(peerId, now);
+    if (!prev || now.t <= prev.t) return { delayMs: null, fps: null };
+    const emitted = now.emitted - prev.emitted;
+    const delayMs = emitted > 0 ? Math.round(((now.buffer - prev.buffer) / emitted) * 1000 + (rtt ?? 0) / 2) : null;
+    const fps = Math.round(((now.frames - prev.frames) * 1000 * 10) / (now.t - prev.t)) / 10;
+    return { delayMs, fps };
+  }
+
   close() {
     this.off();
     for (const pc of this.pcs.values()) pc.close();

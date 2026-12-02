@@ -2,26 +2,29 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { DevicePanel, EyeCloseups, EyesPanel, GazeCheckPanel, GazeDirectionPanel, SoundDirectionPanel, TurnTakingPanel, VideoOverlay, type Layers } from "@/components/live/advanced";
 import { ApproximateBanner } from "@/components/live/badges";
 import { ObservationFeed, NoteComposer } from "@/components/live/feed";
-import { AudioPanel, GazePanel, HandsPanel, HeadPosturePanel, TranscriptPanel, VisibilityPanel, type SignalView } from "@/components/live/panels";
+import { AudioPanel, HandsPanel, HeadPosturePanel, TranscriptPanel, VisibilityPanel, type SignalView } from "@/components/live/panels";
 import { Timeline } from "@/components/live/timeline";
 import { Badge, Button, cx, ErrorText } from "@/components/ui";
 import { SCOPE_LABEL } from "@/lib/live/protocol";
 import { clock } from "@/lib/live/series";
+import { OverlayBuffer } from "@/lib/live/overlay-buffer";
 import { StaffRoom, type StaffSnapshot } from "@/lib/live/staff-room";
 import { useStaffSession } from "@/lib/staff-session";
 
-function Video({ stream, muted, mirrored, className, label }: { stream: MediaStream; muted?: boolean; mirrored?: boolean; className?: string; label: string }) {
-  const ref = useRef<HTMLVideoElement>(null);
+function Video({ stream, muted, mirrored, className, label, videoRef }: { stream: MediaStream; muted?: boolean; mirrored?: boolean; className?: string; label: string; videoRef?: RefObject<HTMLVideoElement | null> }) {
+  const own = useRef<HTMLVideoElement>(null);
+  const ref = videoRef ?? own;
   useEffect(() => {
     const v = ref.current;
     if (v && v.srcObject !== stream) {
       v.srcObject = stream;
       void v.play().catch(() => undefined);
     }
-  }, [stream]);
+  }, [stream, ref]);
   return <video ref={ref} autoPlay playsInline muted={muted} aria-label={label} className={cx("bg-ink object-contain", mirrored && "-scale-x-100", className)} />;
 }
 
@@ -38,10 +41,15 @@ export function LiveRoomPage() {
   const [endError, setEndError] = useState("");
   const [camOn, setCamOn] = useState(true);
   const [micOn, setMicOn] = useState(true);
+  const [layers, setLayers] = useState<Layers>({ eyes: true, gaze: true, hands: true, body: true });
+  const candidateVideo = useRef<HTMLVideoElement>(null);
+  // Landmark frames arrive 12 times a second: kept outside React state, owned by the page.
+  const [overlay] = useState(() => new OverlayBuffer());
+  const sessionNow = useCallback(() => roomRef.current?.now() ?? 0, []);
 
   useEffect(() => {
     if (!joinWith) return;
-    const room = new StaffRoom(sid, session.csrf_token, setSnap);
+    const room = new StaffRoom(sid, session.csrf_token, setSnap, overlay);
     roomRef.current = room;
     void room.join(joinWith === "media");
     const tick = window.setInterval(() => setNow(room.now()), 500);
@@ -50,7 +58,7 @@ export function LiveRoomPage() {
       room.teardown();
       roomRef.current = null;
     };
-  }, [joinWith, sid, session.csrf_token]);
+  }, [joinWith, sid, session.csrf_token, overlay]);
 
   if (!joinWith || !snap) {
     return (
@@ -73,7 +81,6 @@ export function LiveRoomPage() {
     );
   }
 
-  const room = roomRef.current;
   const candidatePeer = snap.peers.find((p) => p.role === "candidate");
   const candidate = snap.remotes.find((r) => r.peer.role === "candidate");
   const others = snap.remotes.filter((r) => r.peer.role !== "candidate");
@@ -128,7 +135,7 @@ export function LiveRoomPage() {
                   setEnding(true);
                   setEndError("");
                   try {
-                    await room?.end();
+                    await roomRef.current?.end();
                   } catch (e) {
                     setEndError(e instanceof Error ? e.message : "Could not end the interview");
                   } finally {
@@ -154,7 +161,12 @@ export function LiveRoomPage() {
           <div className="relative overflow-hidden rounded-2xl bg-ink">
             <div className="aspect-video w-full">
               {candidate && candidate.stream.getTracks().length > 0 ? (
-                <Video stream={candidate.stream} label="Candidate’s video" className="size-full" />
+                <>
+                  <Video stream={candidate.stream} label="Candidate’s video" className="size-full" videoRef={candidateVideo} />
+                  {snap.scopes.visual_observation && (layers.eyes || layers.gaze || layers.hands || layers.body) && (
+                    <VideoOverlay buffer={overlay} videoRef={candidateVideo} now={sessionNow} layers={layers} />
+                  )}
+                </>
               ) : (
                 <div className="flex size-full items-center justify-center p-6 text-center text-paper/80">
                   {snap.status === "connecting" ? "Joining…" : candidatePeer ? "Connecting to the candidate’s video…" : "Waiting for the candidate to join. They’ll see a Join button in their waiting room."}
@@ -177,19 +189,41 @@ export function LiveRoomPage() {
               )}
             </div>
           </div>
-          {snap.local && (
-            <div className="flex gap-2">
-              <Button variant="secondary" onClick={() => { room?.setMedia("video", !camOn); setCamOn(!camOn); }}>{camOn ? "Turn camera off" : "Turn camera on"}</Button>
-              <Button variant="secondary" onClick={() => { room?.setMedia("audio", !micOn); setMicOn(!micOn); }}>{micOn ? "Mute" : "Unmute"}</Button>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {snap.local && (
+              <>
+                <Button variant="secondary" onClick={() => { roomRef.current?.setMedia("video", !camOn); setCamOn(!camOn); }}>{camOn ? "Turn camera off" : "Turn camera on"}</Button>
+                <Button variant="secondary" onClick={() => { roomRef.current?.setMedia("audio", !micOn); setMicOn(!micOn); }}>{micOn ? "Mute" : "Unmute"}</Button>
+              </>
+            )}
+            {snap.scopes.visual_observation && (
+              <fieldset className="ml-auto flex flex-wrap items-center gap-3 text-sm">
+                <legend className="sr-only">Overlay on the candidate’s video</legend>
+                <span className="text-xs text-muted">Overlay (measured points, approximate):</span>
+                {(["eyes", "gaze", "hands", "body"] as const).map((k) => (
+                  <label key={k} className="flex items-center gap-1.5">
+                    <input type="checkbox" checked={layers[k]} onChange={(e) => setLayers((l) => ({ ...l, [k]: e.target.checked }))} />
+                    {k === "eyes" ? "Eye landmarks" : k === "gaze" ? "Gaze direction" : k === "hands" ? "Hand skeletons" : "Body skeleton"}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+          </div>
 
           <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
             <VisibilityPanel v={view} />
-            <GazePanel v={view} />
+            <GazeDirectionPanel v={view} events={snap.gaze} buffer={candidate ? overlay : undefined} now={sessionNow} />
+            <GazeCheckPanel checks={snap.gazeChecks} />
             <HeadPosturePanel v={view} />
             <HandsPanel v={view} />
+            <EyesPanel
+              v={view}
+              closeups={candidate && snap.scopes.visual_observation ? <EyeCloseups buffer={overlay} videoRef={candidateVideo} now={sessionNow} /> : null}
+            />
             <AudioPanel v={view} />
+            <SoundDirectionPanel v={view} />
+            <TurnTakingPanel turns={snap.turns} at={at} ownTurns={snap.ownTurns} scopes={snap.scopes} live />
+            <DevicePanel devices={snap.devices} visual={snap.visual} video={snap.video} at={at} />
             <TranscriptPanel
               segments={snap.transcript}
               scopes={snap.scopes}
@@ -210,7 +244,7 @@ export function LiveRoomPage() {
                 ))}
               </div>
             </div>
-            <Timeline visual={snap.visual} audio={snap.audio} transcript={snap.transcript} observations={snap.observations} start={start} end={Math.max(at, start + 60_000)} cursor={at} />
+            <Timeline visual={snap.visual} audio={snap.audio} transcript={snap.transcript} observations={snap.observations} turns={snap.turns} gaze={snap.gaze} start={start} end={Math.max(at, start + 60_000)} cursor={at} />
           </section>
         </div>
 
@@ -222,9 +256,9 @@ export function LiveRoomPage() {
               {snap.capabilities?.ai_descriptions === "available" ? "on (every minute, from measurements and transcript only)" : (snap.capabilities?.ai_detail ?? "unknown")}
               {!snap.scopes.ai_descriptions && " Not covered by this candidate’s agreement."}
             </p>
-            <NoteComposer categories={snap.categories} now={() => room?.now() ?? at} onSubmit={(n) => room ? room.note(n) : Promise.resolve()} />
+            <NoteComposer categories={snap.categories} now={() => roomRef.current?.now() ?? at} onSubmit={(n) => roomRef.current?.note(n) ?? Promise.resolve()} />
             <div className="mt-4 flex min-h-0 flex-1 flex-col border-t border-line pt-3">
-              <ObservationFeed observations={snap.observations} categories={snap.categories} onReview={(o, s) => room ? room.review(o, s) : Promise.resolve()} />
+              <ObservationFeed observations={snap.observations} categories={snap.categories} onReview={(o, s) => roomRef.current?.review(o, s) ?? Promise.resolve()} />
             </div>
           </section>
         </aside>

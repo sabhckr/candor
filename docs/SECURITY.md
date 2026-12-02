@@ -79,6 +79,9 @@ Status: ✅ implemented and tested · 🟡 partial · 🔜 planned (phase).
 | Characterising the candidate | one guardrail over rule text, AI output (discarded), category labels and interviewer notes; AI sees numbers and transcript only | ✅ `test_every_rule_text_passes_the_guardrail`, `test_ai_text_with_characterisations_is_discarded`, `test_human_notes_and_reviews`, `test_custom_categories_and_guardrail` |
 | Recordings readable at rest | AES-GCM with a per-recording key wrapped by `CANDOR_RECORDING_KEY` (required in production); playback audited | ✅ `test_recording_is_encrypted_at_rest_and_seekable`, `test_recording_refused_without_agreement` |
 | Raw video sent to third parties | vision runs in the browser; MediaPipe runtime and models are served by Candor; the AI provider receives numbers and transcript text only | ✅ design + `test_ai_input_is_numbers_and_transcript_only` |
+| Landmark data retained | overlay frames are validated against a strict schema, relayed to staff only, rate-capped (15/s) and never written to the database | ✅ `test_overlay_is_relayed_to_staff_and_never_stored`, `test_overlay_needs_visual_observation_agreement` |
+| Measurements turned into judgements | eye, blink, gaze, sound-direction and turn measurements produce no observations about the person (only "eye measurement unavailable"); guardrail covers attention, fatigue and outside-help words; pupil size is not in the schema | ✅ `test_eye_and_sound_measurements_never_become_conclusions`, `test_gaze_events_need_visual_observation_agreement`, `test_gaze_check_result_is_stored_and_never_an_observation`, `test_gaze_check_needs_visual_observation_agreement`, `test_guardrail_covers_attention_fatigue_and_outside_help`, `test_eye_and_direction_measurements_are_stored` |
+| Interviewer spoofing candidate timing | turn events take the speaker from the connection's role, never from the message; staff may send nothing else | ✅ `test_turns_are_stored_with_the_real_speaker` |
 | Background people recorded | audio measurement reports levels and speech activity only; transcription covers the candidate's microphone; nothing identifies speakers | ✅ design constraint |
 | Over-retention | per-org `retention_days`; purge jobs; S3 lifecycle rules | 🟡 field exists; 🔜 jobs (2b) |
 | Unfulfilled access/erasure requests | requests recorded and shown to HR | 🟡 fulfilment tooling 🔜 2b |
@@ -107,7 +110,9 @@ Status: ✅ implemented and tested · 🟡 partial · 🔜 planned (phase).
 
 * Webcam gaze estimation is approximate and biased by hardware, glasses, lighting and
   individual differences. It is presented with confidence values and limitation text and is
-  never a decision input on its own.
+  never a decision input on its own. Gaze direction changes are stored as plain directions
+  (no "looked away" or "attention" wording), produce no observations, and a screen point is
+  shown only from a calibration good enough to support it.
 * A determined candidate can defeat any browser-based integrity signal. Candor surfaces
   events for conversation, not verdicts.
 * Invitation links are bearer tokens until identity verification lands (Phase 3b).

@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DevicePanel, EyesPanel, GazeCheckPanel, GazeDirectionPanel, SoundDirectionPanel, TurnTakingPanel } from "@/components/live/advanced";
 import { ApproximateBanner } from "@/components/live/badges";
 import { ObservationFeed } from "@/components/live/feed";
-import { AudioPanel, GazePanel, HandsPanel, HeadPosturePanel, TranscriptPanel, Unavailable, VisibilityPanel, type SignalView } from "@/components/live/panels";
+import { AudioPanel, HandsPanel, HeadPosturePanel, TranscriptPanel, Unavailable, VisibilityPanel, type SignalView } from "@/components/live/panels";
 import { Timeline } from "@/components/live/timeline";
 import { Badge, ErrorText, formatWhen } from "@/components/ui";
 import { api } from "@/lib/api";
-import type { AudioSample, Observation, TrackingEvent, VisualSample } from "@/lib/live/protocol";
+import type { AudioSample, DeviceReport, GazeCheck, GazeEvent, Observation, TrackingEvent, TurnEvent, VisualSample } from "@/lib/live/protocol";
 import { SCOPE_LABEL } from "@/lib/live/protocol";
 import { clock, type Timed } from "@/lib/live/series";
 import type { Replay } from "@/lib/live/staff-room";
@@ -37,13 +38,21 @@ export function ReplayPage() {
     const visual: Timed<VisualSample>[] = [];
     const audio: Timed<AudioSample>[] = [];
     const tracking: Timed<TrackingEvent>[] = [];
+    const devices: Timed<DeviceReport>[] = [];
+    const turns: Timed<TurnEvent>[] = [];
+    const gaze: Timed<GazeEvent>[] = [];
+    const gazeChecks: Timed<GazeCheck>[] = [];
     for (const s of data?.signals ?? []) {
       const item = { t: s.t_ms, d: s.data };
       if (s.kind === "visual") visual.push(item as unknown as Timed<VisualSample>);
       else if (s.kind === "audio") audio.push(item as unknown as Timed<AudioSample>);
+      else if (s.kind === "device") devices.push(item as unknown as Timed<DeviceReport>);
+      else if (s.kind === "turn") turns.push(item as unknown as Timed<TurnEvent>);
+      else if (s.kind === "gaze") gaze.push(item as unknown as Timed<GazeEvent>);
+      else if (s.kind === "gaze_check") gazeChecks.push(item as unknown as Timed<GazeCheck>);
       else tracking.push(item as unknown as Timed<TrackingEvent>);
     }
-    return { visual, audio, tracking };
+    return { visual, audio, tracking, devices, turns, gaze, gazeChecks };
   }, [data]);
 
   const recordings = useMemo(() => (data?.recordings ?? []).filter((r) => r.status === "ready").sort((a, b) => a.offset_ms - b.offset_ms), [data]);
@@ -83,7 +92,7 @@ export function ReplayPage() {
   if (error) return <ErrorText>{error}</ErrorText>;
   if (!data) return <p className="text-sm text-muted" aria-busy="true">Loading the session…</p>;
 
-  const view: SignalView = { scopes: data.scopes, ...series, at: cursor, live: false };
+  const view: SignalView = { scopes: data.scopes, visual: series.visual, audio: series.audio, tracking: series.tracking, at: cursor, live: false };
   const s = data.session;
   const agreed = Object.entries(data.scopes).filter(([, v]) => v).map(([k]) => SCOPE_LABEL[k] ?? k);
   const categories = data.categories;
@@ -144,15 +153,23 @@ export function ReplayPage() {
 
           <section className="card p-4" aria-labelledby="tl">
             <h2 id="tl" className="mb-3 text-sm font-semibold">Synchronized timeline <span className="font-normal text-muted">· at {clock(cursor)} · click to jump, arrow keys to step</span></h2>
-            <Timeline visual={series.visual} audio={series.audio} transcript={data.transcript} observations={data.observations} start={0} end={end} cursor={cursor} onSeek={seek} />
+            <Timeline visual={series.visual} audio={series.audio} transcript={data.transcript} observations={data.observations} turns={series.turns} gaze={series.gaze} start={0} end={end} cursor={cursor} onSeek={seek} />
           </section>
 
           <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
             <VisibilityPanel v={view} />
-            <GazePanel v={view} />
+            <GazeDirectionPanel v={view} events={series.gaze} startedAt={new Date(s.started_at).getTime()} />
+            <GazeCheckPanel checks={series.gazeChecks} />
             <HeadPosturePanel v={view} />
             <HandsPanel v={view} />
+            <EyesPanel
+              v={view}
+              closeups={<p className="text-[0.6875rem] text-muted">Eye close-ups and the landmark overlay are live only: landmark positions are never stored.</p>}
+            />
             <AudioPanel v={view} />
+            <SoundDirectionPanel v={view} />
+            <TurnTakingPanel turns={series.turns} at={cursor} scopes={data.scopes} live={false} />
+            <DevicePanel devices={series.devices} visual={series.visual} at={cursor} />
             <TranscriptPanel segments={data.transcript} scopes={data.scopes} at={cursor} live={false} onSeek={seek} />
           </div>
         </div>

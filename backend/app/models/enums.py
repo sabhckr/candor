@@ -76,6 +76,10 @@ class SignalKind(StrEnum):
     VISUAL = "visual"  # face/hand/pose/gaze summary from the candidate's browser
     AUDIO = "audio"  # speech activity, level and pauses from the candidate's browser
     TRACKING = "tracking"  # tracker availability changes (started, unavailable, resumed)
+    DEVICE = "device"  # measurement hardware and pipelines in use (camera, mic channels, GPU)
+    TURN = "turn"
+    GAZE = "gaze"  # approximate gaze-direction change (center/left/right/up/down/unknown)
+    GAZE_CHECK = "gaze_check"  # result of the candidate's guided gaze-tracking check
 
 
 class Provenance(StrEnum):

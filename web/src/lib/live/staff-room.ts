@@ -3,16 +3,22 @@
  * happened so far from the replay endpoint, then follows the socket. */
 
 import { api, type Schemas } from "@/lib/api";
+import { AudioMeter } from "./audio";
+import { OverlayBuffer } from "./overlay-buffer";
 import type {
   AudioSample,
   Capabilities,
   Category,
+  DeviceReport,
   Observation,
   PeerInfo,
   Scopes,
   ServerMessage,
   TrackingEvent,
   TranscriptSegment,
+  TurnEvent,
+  GazeEvent,
+  GazeCheck,
   VisualSample,
 } from "./protocol";
 import { Mesh, type RemoteMedia } from "./rtc";
@@ -38,6 +44,16 @@ export interface StaffSnapshot {
   visual: Timed<VisualSample>[];
   audio: Timed<AudioSample>[];
   tracking: Timed<TrackingEvent>[];
+  devices: Timed<DeviceReport>[];
+  turns: Timed<TurnEvent>[];
+  /** Approximate gaze-direction changes, timed by the frame that first showed them. */
+  gaze: Timed<GazeEvent>[];
+  /** Results of the guided gaze checks the candidate chose to run. */
+  gazeChecks: Timed<GazeCheck>[];
+  /** Whether this interviewer's own speech timing is measured (needs their microphone). */
+  ownTurns: "measuring" | "no-mic" | "not-agreed";
+  /** The candidate's video as received here, measured from WebRTC statistics (live only). */
+  video: { fps: number | null; delayMs: number | null } | null;
   observations: Observation[];
   transcript: TranscriptSegment[];
 }
@@ -56,6 +72,12 @@ const empty: StaffSnapshot = {
   visual: [],
   audio: [],
   tracking: [],
+  devices: [],
+  turns: [],
+  gaze: [],
+  gazeChecks: [],
+  ownTurns: "no-mic",
+  video: null,
   observations: [],
   transcript: [],
 };
@@ -74,12 +96,16 @@ export class StaffRoom {
   private mesh: Mesh | null = null;
   private stream: MediaStream | null = null;
   private pinger: number | null = null;
+  private delayTimer: number | null = null;
+  private meter: AudioMeter | null = null;
   private stopped = false;
 
   constructor(
     private sessionId: string,
     private csrf: string,
     private onChange: (s: StaffSnapshot) => void,
+    /** Landmark overlay frames, outside React state (12 per second). */
+    readonly overlay: OverlayBuffer = new OverlayBuffer(),
   ) {}
 
   private set(patch: Partial<StaffSnapshot> | ((s: StaffSnapshot) => Partial<StaffSnapshot>)) {
@@ -126,6 +152,8 @@ export class StaffRoom {
       });
       this.pinger = window.setInterval(() => socket.ping(), 15_000);
       socket.ping();
+      this.delayTimer = window.setInterval(() => void this.measureVideoDelay(), 2000);
+      await this.startTurns(welcome.scopes);
       await this.loadBacklog();
     } catch (e) {
       this.teardown();
@@ -139,16 +167,52 @@ export class StaffRoom {
     }
   }
 
+  /** Measure when this interviewer starts and stops speaking (voice activity only, no
+   * audio leaves the device), so answer timing can be shown. */
+  private async startTurns(scopes: Scopes) {
+    const socket = this.socket;
+    const stream = this.stream;
+    if (!scopes.audio_observation) return this.set({ ownTurns: "not-agreed" });
+    if (!socket || !stream?.getAudioTracks().length) return this.set({ ownTurns: "no-mic" });
+    const meter = new AudioMeter(stream, {
+      now: () => socket.now(),
+      onTurn: (speaking, t) => socket.send({ type: "signal", kind: "turn", t_ms: t, data: { speaking } }),
+    });
+    try {
+      await meter.start();
+      this.meter = meter;
+      this.set({ ownTurns: "measuring" });
+    } catch {
+      this.set({ ownTurns: "no-mic" });
+    }
+  }
+
+  private async measureVideoDelay() {
+    const candidate = this.snap.peers.find((p) => p.role === "candidate");
+    if (!candidate || !this.mesh) return;
+    const v = await this.mesh.videoStats(candidate.id).catch(() => ({ delayMs: null, fps: null }));
+    if (v.delayMs !== null) this.overlay.videoDelayMs = v.delayMs;
+    if (v.fps !== null || v.delayMs !== null) this.set({ video: v });
+  }
+
   private async loadBacklog() {
     const r = await api<Replay>(`/api/live/${this.sessionId}/replay`);
     this.set((s) => {
       let visual = s.visual;
       let audio = s.audio;
       let tracking = s.tracking;
+      let devices = s.devices;
+      let turns = s.turns;
+      let gaze = s.gaze;
+      let gazeChecks = s.gazeChecks;
       for (const sig of r.signals) {
         const item: Timed<unknown> = { t: sig.t_ms, d: sig.data };
         if (sig.kind === "visual") visual = insertSorted(visual, item as Timed<VisualSample>, MAX_SAMPLES);
         else if (sig.kind === "audio") audio = insertSorted(audio, item as Timed<AudioSample>, MAX_SAMPLES);
+        else if (sig.kind === "device") devices = insertSorted(devices, item as Timed<DeviceReport>, MAX_SAMPLES);
+        else if (sig.kind === "turn") turns = insertSorted(turns, item as Timed<TurnEvent>, MAX_SAMPLES);
+        else if (sig.kind === "gaze") gaze = insertSorted(gaze, item as Timed<GazeEvent>, MAX_SAMPLES);
+        else if (sig.kind === "gaze_check") gazeChecks = insertSorted(gazeChecks, item as Timed<GazeCheck>, MAX_SAMPLES);
         else tracking = insertSorted(tracking, item as Timed<TrackingEvent>, MAX_SAMPLES);
       }
       let observations = s.observations;
@@ -160,6 +224,10 @@ export class StaffRoom {
         visual,
         audio,
         tracking,
+        devices,
+        turns,
+        gaze,
+        gazeChecks,
         observations,
         transcript,
         categories: r.categories.filter((c) => c.enabled),
@@ -173,9 +241,16 @@ export class StaffRoom {
         const t = m.t_ms;
         if (m.kind === "visual") this.set((s) => ({ visual: insertSorted(s.visual, { t, d: m.data }, MAX_SAMPLES) }));
         else if (m.kind === "audio") this.set((s) => ({ audio: insertSorted(s.audio, { t, d: m.data }, MAX_SAMPLES) }));
+        else if (m.kind === "device") this.set((s) => ({ devices: insertSorted(s.devices, { t, d: m.data }, MAX_SAMPLES) }));
+        else if (m.kind === "turn") this.set((s) => ({ turns: insertSorted(s.turns, { t, d: m.data }, MAX_SAMPLES) }));
+        else if (m.kind === "gaze") this.set((s) => ({ gaze: insertSorted(s.gaze, { t, d: m.data }, MAX_SAMPLES) }));
+        else if (m.kind === "gaze_check") this.set((s) => ({ gazeChecks: insertSorted(s.gazeChecks, { t, d: m.data }, MAX_SAMPLES) }));
         else this.set((s) => ({ tracking: insertSorted(s.tracking, { t, d: m.data }, MAX_SAMPLES) }));
         break;
       }
+      case "overlay":
+        this.overlay.push(m.t_ms, m.data);
+        break;
       case "observation":
       case "observation_updated":
         this.set((s) => ({ observations: upsertObs(s.observations, m.observation) }));
@@ -220,12 +295,18 @@ export class StaffRoom {
 
   setMedia(kind: "video" | "audio", on: boolean) {
     for (const t of kind === "video" ? (this.stream?.getVideoTracks() ?? []) : (this.stream?.getAudioTracks() ?? [])) t.enabled = on;
+    if (kind === "audio") this.meter?.setPaused(!on);
   }
 
   teardown() {
     this.stopped = true;
     if (this.pinger !== null) clearInterval(this.pinger);
     this.pinger = null;
+    if (this.delayTimer !== null) clearInterval(this.delayTimer);
+    this.delayTimer = null;
+    this.meter?.stop();
+    this.meter = null;
+    this.overlay.clear();
     this.mesh?.close();
     this.mesh = null;
     for (const t of this.stream?.getTracks() ?? []) t.stop();

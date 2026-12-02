@@ -23,6 +23,10 @@ alternative arrangement, not a penalty.
 | Hash-chained audit log + append-only DB triggers | working, tested |
 | Live interview room: P2P video, explicit Join, monitoring indicator, withdraw mid-interview | working; e2e with synthetic devices |
 | On-device face, approximate gaze, head pose, posture, hands, audio measurements | working; pipeline e2e-tested, accuracy not yet measured on real faces |
+| Eye measurement (eyelids, blinks, iris / pupil-centre, gaze angles, optional calibration) | working; unit-tested; real-face accuracy not yet measured; pupil size deliberately not measured |
+| Live gaze direction (vector on the video, CENTER/LEFT/RIGHT/UP/DOWN/UNKNOWN, held time, change log, timeline, calibrated screen point) | working; unit- and e2e-tested with a synthetic camera; real-camera validation not yet done |
+| Sound direction (GCC-PHAT / SRP-PHAT) for multichannel microphones | working; unit-tested on synthetic signals; array profiles unverified on hardware; most mics are 1 channel and show "unavailable" |
+| Live landmark overlay, eye close-ups, answer timing, device capability report | working; e2e |
 | HR live room: panels, observation feed, notes, review, synchronised timeline | working; e2e |
 | Server transcription (faster-whisper) | working when the model is available; tested |
 | AI descriptions (Claude) | working with `ANTHROPIC_API_KEY`; shown as unavailable without it |
@@ -70,7 +74,7 @@ cd backend && .venv/bin/candor bootstrap --org "Acme" --slug acme --email you@ac
 
 ```bash
 cd backend && .venv/bin/pytest && .venv/bin/ruff check app tests && .venv/bin/mypy app
-cd web && npm run typecheck && npm run lint && npm run build && npm run e2e
+cd web && npm test && npm run typecheck && npm run lint && npm run build && npm run e2e
 ```
 
 Details, including the PostgreSQL run and what each suite covers, are in
