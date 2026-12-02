@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import select, text, update
+from sqlalchemy.exc import DBAPIError
+
+from app.models import AuditEvent, ConsentRecord
+from app.services import audit
+from tests.conftest import IS_PG, Staff, schedule
+
+
+def test_audit_chain_verifies_and_detects_tampering(app_client, org_setup, db):
+    hr = Staff(app_client, "hr@acme.example")
+    schedule(hr, [])
+    admin = Staff(type(app_client)(app_client.app), "admin@acme.example")
+    assert admin.get("/api/audit/verify").json() == {"ok": True, "first_bad_seq": None}
+
+    if IS_PG:
+        # PostgreSQL enforces append-only at the database level.
+        with pytest.raises(DBAPIError):
+            db.execute(update(AuditEvent).values(action="tampered"))
+            db.commit()
+        db.rollback()
+    else:
+        ev = db.scalars(select(AuditEvent).order_by(AuditEvent.seq).offset(1).limit(1)).one()
+        ev.details = {"edited": True}
+        db.commit()
+        ok, bad = audit.verify_chain(db, org_setup["org"].id)
+        assert not ok and bad == ev.seq
+
+
+@pytest.mark.skipif(not IS_PG, reason="append-only triggers are PostgreSQL-only")
+@pytest.mark.parametrize("stmt", ["update", "delete"])
+def test_consent_records_are_append_only(app_client, org_setup, db, stmt):
+    from tests.test_candidate_flow import CandidateBrowser
+
+    hr = Staff(app_client, "hr@acme.example")
+    iv = schedule(hr, [])
+    url = hr.post(f"/api/interviews/{iv['id']}/invitations").json()["url"]
+    CandidateBrowser(app_client.app, url).consent(live_video=True, live_audio=True)
+    assert db.scalars(select(ConsentRecord)).all()
+    with pytest.raises(DBAPIError, match="append-only"):
+        if stmt == "update":
+            db.execute(update(ConsentRecord).values(decisions={}))
+        else:
+            db.execute(text("DELETE FROM consent_records"))
+        db.commit()
+    db.rollback()
+
+
+def test_security_headers_and_request_id(app_client):
+    r = app_client.get("/api/health")
+    assert r.status_code == 200
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["referrer-policy"] == "no-referrer"
+    assert r.headers["cache-control"] == "no-store"
+    assert len(r.headers["x-request-id"]) == 32
+
+
+def test_probe_is_bounded(app_client):
+    assert len(app_client.get("/api/health/probe?kb=10000").content) == 512 * 1024
+
+
+def test_production_settings_refuse_insecure_defaults(monkeypatch):
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(environment="production")
+    with pytest.raises(ValidationError):
+        Settings(environment="production", secret_key="x" * 40, cookie_secure=False)
+    Settings(environment="production", secret_key="x" * 40, cookie_secure=True)
+
+
+def test_allowed_origins_accepts_comma_separated_env(monkeypatch):
+    from app.core.config import Settings
+
+    monkeypatch.setenv("CANDOR_ALLOWED_ORIGINS", "https://a.example, https://b.example/")
+    assert Settings().allowed_origins == ["https://a.example", "https://b.example"]

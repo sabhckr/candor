@@ -1,0 +1,34 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_DB: candor_test, POSTGRES_USER: candor, POSTGRES_PASSWORD: candor }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U candor" --health-interval 5s
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e ".[dev]"
+      - run: ruff check app tests && ruff format --check app tests
+      - run: mypy app
+      - run: pytest -q
+      - run: pytest -q
+        env:
+          CANDOR_TEST_DATABASE_URL: postgresql+psycopg://candor:candor@localhost/candor_test
+
+  web:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: web } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci
+      - run: npm run typecheck && npm run lint && npm run build

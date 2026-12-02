@@ -1,0 +1,73 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import type { ReactNode } from "react";
+import { cx, Logo } from "@/components/ui";
+import { api, setCsrf } from "@/lib/api";
+import { StaffSessionProvider, useStaffSession } from "@/lib/staff-session";
+
+const ROLE_LABEL = { org_admin: "Admin", hr_manager: "HR", interviewer: "Interviewer" } as const;
+
+function Shell({ children }: { children: ReactNode }) {
+  const s = useStaffSession();
+  const path = usePathname();
+  const router = useRouter();
+  const nav = [
+    { href: "/dashboard", label: "Interviews", match: (p: string) => p === "/dashboard" || p.startsWith("/dashboard/interviews") },
+    { href: "/dashboard/jobs", label: "Roles & rubrics", match: (p: string) => p.startsWith("/dashboard/jobs") },
+  ];
+
+  async function signOut() {
+    await api("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+    setCsrf(null);
+    router.replace("/login");
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <header className="sticky top-0 z-20 border-b border-line bg-paper/90 backdrop-blur">
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-8 px-5">
+          <Link href="/dashboard" aria-label="Candor home">
+            <Logo />
+          </Link>
+          <nav aria-label="Main" className="flex gap-1">
+            {nav.map((n) => (
+              <Link
+                key={n.href}
+                href={n.href}
+                aria-current={n.match(path) ? "page" : undefined}
+                className={cx(
+                  "rounded-lg px-3 py-1.5 text-sm",
+                  n.match(path) ? "bg-surface font-medium text-ink shadow-[var(--shadow-card)]" : "text-ink-2 hover:bg-sunken",
+                )}
+              >
+                {n.label}
+              </Link>
+            ))}
+          </nav>
+          <div className="ml-auto flex items-center gap-3 text-sm">
+            <span className="hidden text-right leading-tight sm:block">
+              <span className="block font-medium">{s.user.full_name}</span>
+              <span className="block text-xs text-muted">
+                {ROLE_LABEL[s.user.role]} · {s.org.name}
+              </span>
+            </span>
+            <button onClick={signOut} className="rounded-lg px-2.5 py-1.5 text-ink-2 hover:bg-sunken">
+              Sign out
+            </button>
+          </div>
+        </div>
+      </header>
+      <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-8">{children}</main>
+    </div>
+  );
+}
+
+export function StaffShell({ children }: { children: ReactNode }) {
+  return (
+    <StaffSessionProvider>
+      <Shell>{children}</Shell>
+    </StaffSessionProvider>
+  );
+}

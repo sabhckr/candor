@@ -1,0 +1,92 @@
+/**
+ * Typed client for the Candor API. Types are generated from the backend's OpenAPI
+ * schema (scripts/gen-api-types.sh), so a backend change that breaks the UI fails
+ * `npm run typecheck`.
+ */
+import type { components } from "./api-schema";
+
+export type Schemas = components["schemas"];
+export type Session = Schemas["SessionOut"];
+export type Job = Schemas["JobOut"];
+export type Candidate = Schemas["CandidateOut"];
+export type Staff = Schemas["UserOut"];
+export type InterviewSummary = Schemas["InterviewSummaryOut"];
+export type InterviewDetail = Schemas["InterviewDetailOut"];
+export type Portal = Schemas["CandidatePortalOut"];
+export type Notice = Schemas["NoticeOut"];
+export type Privacy = Schemas["PrivacyOut"];
+export type DeviceCheckIn = Schemas["DeviceCheckIn"];
+export type AuditEvent = Schemas["AuditEventOut"];
+export type InterviewStatus = Schemas["InterviewStatus"];
+export type InterviewMode = Schemas["InterviewMode"];
+
+export interface NoticeScope {
+  key: string;
+  title: string;
+  required: boolean;
+  description: string;
+  collects: string;
+  does_not: string;
+}
+
+export interface NoticeBody {
+  title: string;
+  summary: string;
+  principles: string[];
+  scopes: NoticeScope[];
+  rights: string[];
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+let csrfToken: string | null = null;
+
+export function setCsrf(token: string | null) {
+  csrfToken = token;
+}
+
+function messageFrom(body: unknown, status: number): string {
+  if (body && typeof body === "object" && "detail" in body) {
+    const d = (body as { detail: unknown }).detail;
+    if (typeof d === "string") return d;
+    if (Array.isArray(d) && d[0] && typeof d[0] === "object" && "msg" in d[0]) {
+      const first = d[0] as { msg: string; loc?: unknown[] };
+      const field = first.loc?.slice(1).join(".");
+      return field ? `${field}: ${first.msg}` : first.msg;
+    }
+  }
+  return status >= 500 ? "Something went wrong on our side. Please try again." : "Request failed";
+}
+
+export async function api<T>(
+  path: string,
+  init: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {},
+): Promise<T> {
+  const method = init.method ?? "GET";
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (init.body !== undefined) headers["Content-Type"] = "application/json";
+  if (method !== "GET" && csrfToken) headers["X-CSRF-Token"] = csrfToken;
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(0, "Can't reach Candor. Check your connection and try again.");
+  }
+  if (res.status === 204) return undefined as T;
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, messageFrom(body, res.status));
+  return body as T;
+}

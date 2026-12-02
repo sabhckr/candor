@@ -1,0 +1,319 @@
+"""ORM models. Import everything here so Alembic autogenerate sees all tables."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.db import Base, utcnow
+from app.models.enums import (
+    AccommodationKind,
+    ActorType,
+    ConsentAction,
+    DataRequestKind,
+    InterviewMode,
+    InterviewStatus,
+    RequestStatus,
+    Role,
+    enum_column,
+)
+
+
+def _pk() -> Mapped[uuid.UUID]:
+    return mapped_column(primary_key=True, default=uuid.uuid4)
+
+
+def _created() -> Mapped[datetime]:
+    return mapped_column(default=utcnow, nullable=False)
+
+
+# --------------------------------------------------------------------- tenancy & staff
+
+
+class Organization(Base):
+    __tablename__ = "organizations"
+
+    id: Mapped[uuid.UUID] = _pk()
+    name: Mapped[str] = mapped_column(String(200))
+    slug: Mapped[str] = mapped_column(String(80), unique=True)
+    # Days after interview completion before media/analytics are purged.
+    retention_days: Mapped[int] = mapped_column(Integer, default=90)
+    created_at: Mapped[datetime] = _created()
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = _pk()
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    full_name: Mapped[str] = mapped_column(String(200))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[Role] = mapped_column(enum_column(Role))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = _created()
+    last_login_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    org: Mapped[Organization] = relationship()
+
+
+class StaffSession(Base):
+    __tablename__ = "staff_sessions"
+
+    id: Mapped[uuid.UUID] = _pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column()
+    revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(400), nullable=True)
+
+    user: Mapped[User] = relationship()
+
+
+# --------------------------------------------------------------------- hiring
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+
+    id: Mapped[uuid.UUID] = _pk()
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    department: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    requirements: Mapped[list[str]] = mapped_column(JSON, default=list)
+    is_open: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = _created()
+
+    competencies: Mapped[list[Competency]] = relationship(
+        back_populates="job", cascade="all, delete-orphan", order_by="Competency.position"
+    )
+
+
+class Competency(Base):
+    """A rubric criterion. Every candidate for a job is assessed on the same set."""
+
+    __tablename__ = "competencies"
+
+    id: Mapped[uuid.UUID] = _pk()
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="")
+    weight: Mapped[int] = mapped_column(Integer, default=1)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+
+    job: Mapped[Job] = relationship(back_populates="competencies")
+
+
+class Candidate(Base):
+    __tablename__ = "candidates"
+    __table_args__ = (UniqueConstraint("org_id", "email"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    full_name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[datetime] = _created()
+    # Set when personal data has been erased following a deletion request.
+    erased_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class Interview(Base):
+    __tablename__ = "interviews"
+
+    id: Mapped[uuid.UUID] = _pk()
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("jobs.id"), index=True)
+    candidate_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("candidates.id"), index=True)
+    scheduled_start: Mapped[datetime] = mapped_column()
+    duration_minutes: Mapped[int] = mapped_column(Integer, default=45)
+    mode: Mapped[InterviewMode] = mapped_column(
+        enum_column(InterviewMode), default=InterviewMode.MONITORED
+    )
+    status: Mapped[InterviewStatus] = mapped_column(
+        enum_column(InterviewStatus), default=InterviewStatus.SCHEDULED
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = _created()
+
+    org: Mapped[Organization] = relationship()
+    job: Mapped[Job] = relationship()
+    candidate: Mapped[Candidate] = relationship()
+    interviewers: Mapped[list[User]] = relationship(secondary="interview_interviewers")
+
+
+class InterviewInterviewer(Base):
+    __tablename__ = "interview_interviewers"
+
+    interview_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("interviews.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+
+
+# --------------------------------------------------------------------- candidate access
+
+
+class Invitation(Base):
+    __tablename__ = "invitations"
+
+    id: Mapped[uuid.UUID] = _pk()
+    interview_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("interviews.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column()
+    first_opened_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    interview: Mapped[Interview] = relationship()
+
+
+class CandidateSession(Base):
+    __tablename__ = "candidate_sessions"
+
+    id: Mapped[uuid.UUID] = _pk()
+    interview_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("interviews.id"), index=True)
+    invitation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("invitations.id"))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column()
+    revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    interview: Mapped[Interview] = relationship()
+
+
+# --------------------------------------------------------------------- consent & privacy
+
+
+class MonitoringNotice(Base):
+    """An immutable, versioned monitoring disclosure. Consent records pin the exact text."""
+
+    __tablename__ = "monitoring_notices"
+    __table_args__ = (UniqueConstraint("version"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    version: Mapped[str] = mapped_column(String(40))
+    body: Mapped[dict[str, Any]] = mapped_column(JSON)
+    sha256: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = _created()
+
+
+class ConsentRecord(Base):
+    """Append-only. The current state for an interview is its latest record."""
+
+    __tablename__ = "consent_records"
+
+    id: Mapped[uuid.UUID] = _pk()
+    interview_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("interviews.id"), index=True)
+    candidate_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("candidates.id"), index=True)
+    notice_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("monitoring_notices.id"))
+    notice_sha256: Mapped[str] = mapped_column(String(64))
+    action: Mapped[ConsentAction] = mapped_column(enum_column(ConsentAction))
+    # {scope_key: bool} for every scope in the notice.
+    decisions: Mapped[dict[str, bool]] = mapped_column(JSON)
+    ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    created_at: Mapped[datetime] = _created()
+
+
+class AccommodationRequest(Base):
+    __tablename__ = "accommodation_requests"
+
+    id: Mapped[uuid.UUID] = _pk()
+    interview_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("interviews.id"), index=True)
+    kind: Mapped[AccommodationKind] = mapped_column(enum_column(AccommodationKind))
+    details: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[RequestStatus] = mapped_column(
+        enum_column(RequestStatus), default=RequestStatus.OPEN
+    )
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = _created()
+    resolved_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class DataRequest(Base):
+    __tablename__ = "data_requests"
+
+    id: Mapped[uuid.UUID] = _pk()
+    candidate_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("candidates.id"), index=True)
+    interview_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("interviews.id"))
+    kind: Mapped[DataRequestKind] = mapped_column(enum_column(DataRequestKind))
+    status: Mapped[RequestStatus] = mapped_column(
+        enum_column(RequestStatus), default=RequestStatus.OPEN
+    )
+    created_at: Mapped[datetime] = _created()
+    resolved_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class DeviceCheck(Base):
+    """Results the candidate's browser measured during the pre-interview check."""
+
+    __tablename__ = "device_checks"
+
+    id: Mapped[uuid.UUID] = _pk()
+    interview_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("interviews.id"), index=True)
+    results: Mapped[dict[str, Any]] = mapped_column(JSON)
+    ready: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = _created()
+
+
+# --------------------------------------------------------------------- audit
+
+
+class AuditEvent(Base):
+    """Append-only, hash-chained per organisation (each row commits to the previous hash)."""
+
+    __tablename__ = "audit_events"
+    __table_args__ = (Index("ix_audit_org_seq", "org_id", "seq", unique=True),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    seq: Mapped[int] = mapped_column(Integer)
+    actor_type: Mapped[ActorType] = mapped_column(enum_column(ActorType))
+    actor_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    action: Mapped[str] = mapped_column(String(80))
+    target_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    target_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = _created()
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    hash: Mapped[str] = mapped_column(String(64))
+
+
+__all__ = [
+    "AccommodationRequest",
+    "AuditEvent",
+    "Candidate",
+    "CandidateSession",
+    "Competency",
+    "ConsentRecord",
+    "DataRequest",
+    "DeviceCheck",
+    "Interview",
+    "InterviewInterviewer",
+    "Invitation",
+    "Job",
+    "MonitoringNotice",
+    "Organization",
+    "StaffSession",
+    "User",
+]

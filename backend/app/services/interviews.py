@@ -1,0 +1,185 @@
+"""Interview lifecycle rules: consent state, readiness and status transitions."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from fastapi import HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.db import utcnow
+from app.core.security import new_token, token_digest
+from app.models import (
+    AccommodationRequest,
+    ConsentRecord,
+    DataRequest,
+    DeviceCheck,
+    Interview,
+    Invitation,
+    MonitoringNotice,
+    User,
+)
+from app.models.enums import (
+    ActorType,
+    ConsentAction,
+    InterviewMode,
+    InterviewStatus,
+    RequestStatus,
+)
+from app.schemas import ConsentStateOut, DeviceCheckIn
+from app.services import audit
+from app.services.notice import REQUIRED_SCOPES, SCOPE_KEYS
+
+TERMINAL = {InterviewStatus.COMPLETED, InterviewStatus.CANCELLED}
+
+
+def latest_consent(db: Session, interview_id: object) -> ConsentRecord | None:
+    return db.scalar(
+        select(ConsentRecord)
+        .where(ConsentRecord.interview_id == interview_id)
+        .order_by(ConsentRecord.created_at.desc(), ConsentRecord.id.desc())
+        .limit(1)
+    )
+
+
+def consent_state(db: Session, interview_id: object) -> ConsentStateOut | None:
+    rec = latest_consent(db, interview_id)
+    if rec is None:
+        return None
+    notice = db.get(MonitoringNotice, rec.notice_id)
+    if notice is None:  # FK guarantees this; guard for type-checkers
+        raise RuntimeError("consent record references a missing notice")
+    return ConsentStateOut(
+        action=rec.action,
+        decisions=rec.decisions,
+        notice_version=notice.version,
+        recorded_at=rec.created_at,
+    )
+
+
+def required_accepted(decisions: dict[str, bool]) -> bool:
+    return all(decisions.get(k, False) for k in REQUIRED_SCOPES)
+
+
+def normalise_decisions(raw: dict[str, bool]) -> dict[str, bool]:
+    unknown = set(raw) - set(SCOPE_KEYS)
+    if unknown:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"unknown scopes: {sorted(unknown)}"
+        )
+    # Anything not explicitly granted is off. Consent is opt-in.
+    return {k: bool(raw.get(k, False)) for k in SCOPE_KEYS}
+
+
+def device_ready(check: DeviceCheckIn) -> bool:
+    return (
+        check.camera.status == "ok"
+        and check.microphone.status == "ok"
+        and check.browser.webrtc
+        and check.browser.media_devices
+        and check.network.status != "offline"
+    )
+
+
+def consent_satisfied(db: Session, interview: Interview) -> bool:
+    if interview.mode == InterviewMode.ALTERNATIVE:
+        return True
+    rec = latest_consent(db, interview.id)
+    return rec is not None and required_accepted(rec.decisions)
+
+
+def latest_device_check(db: Session, interview_id: object) -> DeviceCheck | None:
+    return db.scalar(
+        select(DeviceCheck)
+        .where(DeviceCheck.interview_id == interview_id)
+        .order_by(DeviceCheck.created_at.desc())
+        .limit(1)
+    )
+
+
+def refresh_status(db: Session, interview: Interview) -> None:
+    """Recompute pre-interview status from consent and device check. Never touches
+    in-progress or terminal interviews."""
+    if interview.status in TERMINAL or interview.status == InterviewStatus.IN_PROGRESS:
+        return
+    has_invite = db.scalar(
+        select(func.count()).select_from(Invitation).where(Invitation.interview_id == interview.id)
+    )
+    rec = latest_consent(db, interview.id)
+    if (
+        interview.mode != InterviewMode.ALTERNATIVE
+        and rec is not None
+        and not required_accepted(rec.decisions)
+    ):
+        interview.status = InterviewStatus.CONSENT_DECLINED
+        return
+    check = latest_device_check(db, interview.id)
+    needs_device = interview.mode != InterviewMode.ALTERNATIVE
+    if consent_satisfied(db, interview) and (not needs_device or (check and check.ready)):
+        interview.status = InterviewStatus.READY
+    elif has_invite:
+        interview.status = InterviewStatus.INVITED
+    else:
+        interview.status = InterviewStatus.SCHEDULED
+
+
+def open_request_count(db: Session, interview_id: object) -> int:
+    a = db.scalar(
+        select(func.count())
+        .select_from(AccommodationRequest)
+        .where(
+            AccommodationRequest.interview_id == interview_id,
+            AccommodationRequest.status != RequestStatus.RESOLVED,
+        )
+    )
+    d = db.scalar(
+        select(func.count())
+        .select_from(DataRequest)
+        .where(
+            DataRequest.interview_id == interview_id,
+            DataRequest.status != RequestStatus.RESOLVED,
+        )
+    )
+    return int(a or 0) + int(d or 0)
+
+
+def issue_invitation(db: Session, interview: Interview, actor: User) -> tuple[Invitation, str]:
+    if interview.status in TERMINAL:
+        raise HTTPException(status.HTTP_409_CONFLICT, "interview is closed")
+    now = utcnow()
+    # One live link at a time: issuing a new link revokes older ones.
+    for old in db.scalars(
+        select(Invitation).where(
+            Invitation.interview_id == interview.id, Invitation.revoked_at.is_(None)
+        )
+    ):
+        old.revoked_at = now
+    token = new_token()
+    inv = Invitation(
+        interview_id=interview.id,
+        token_hash=token_digest(token),
+        created_by=actor.id,
+        expires_at=now + timedelta(days=get_settings().invitation_valid_days),
+    )
+    db.add(inv)
+    db.flush()
+    refresh_status(db, interview)
+    audit.record(
+        db,
+        org_id=interview.org_id,
+        actor_type=ActorType.USER,
+        actor_id=actor.id,
+        action="invitation.issued",
+        target_type="interview",
+        target_id=interview.id,
+        details={"invitation_id": str(inv.id), "expires_at": inv.expires_at.isoformat()},
+    )
+    return inv, token
+
+
+def consent_action_for(decisions: dict[str, bool], *, first: bool) -> ConsentAction:
+    if not required_accepted(decisions):
+        return ConsentAction.DECLINED
+    return ConsentAction.GRANTED if first else ConsentAction.UPDATED

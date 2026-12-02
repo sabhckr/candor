@@ -1,0 +1,48 @@
+# Local full stack. NOTE: written but not yet run. Docker was not available on the
+# machine this was developed on. See docs/ROADMAP.md (Phase 7).
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: candor
+      POSTGRES_USER: candor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U candor"]
+      interval: 5s
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  migrate:
+    build: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment: &api_env
+      CANDOR_ENVIRONMENT: ${CANDOR_ENVIRONMENT:-development}
+      CANDOR_DATABASE_URL: postgresql+psycopg://candor:${POSTGRES_PASSWORD}@postgres/candor
+      CANDOR_REDIS_URL: redis://redis:6379/0
+      CANDOR_SECRET_KEY: ${CANDOR_SECRET_KEY:?set CANDOR_SECRET_KEY}
+      CANDOR_PUBLIC_WEB_URL: ${CANDOR_PUBLIC_WEB_URL:-http://localhost:3000}
+      CANDOR_ALLOWED_ORIGINS: ${CANDOR_PUBLIC_WEB_URL:-http://localhost:3000}
+      CANDOR_COOKIE_SECURE: ${CANDOR_COOKIE_SECURE:-false}
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    build: ./backend
+    environment: *api_env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_started }
+
+  web:
+    build:
+      context: ./web
+      args: { CANDOR_API_ORIGIN: "http://api:8000" }
+    ports: ["3000:3000"]
+    depends_on: [api]
+
+volumes:
+  pgdata:
