@@ -157,6 +157,8 @@ class ConsentStateOut(BaseModel):
     decisions: dict[str, bool]
     notice_version: str
     recorded_at: datetime
+    # False when the agreement was given to an older notice and must be renewed.
+    is_current: bool = True
 
 
 class ConsentRecordOut(ORM):
@@ -248,16 +250,17 @@ class NoticeOut(BaseModel):
     sha256: str
     body: dict[str, Any]
     required_scopes: list[str]
+    # Filled when a candidate session or organisation context is known.
+    org_name: str | None = None
+    retention_days: int | None = None
 
 
 class ConsentIn(BaseModel):
+    """One decision on the whole agreement, pinned to the exact notice the candidate read."""
+
     notice_version: str
     notice_sha256: str
-    decisions: dict[str, bool]
-
-
-class ConsentUpdateIn(BaseModel):
-    decisions: dict[str, bool]
+    agree: bool
 
 
 class CameraResult(BaseModel):
@@ -321,6 +324,8 @@ class CandidatePortalOut(BaseModel):
     latest_device_check: DeviceCheckOut | None
     accommodations: list[AccommodationOut]
     data_requests: list[DataRequestOut]
+    # Staff have opened the interview room; the candidate may join.
+    live_session_open: bool = False
 
 
 class PrivacyOut(BaseModel):

@@ -8,13 +8,16 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
+    Float,
     ForeignKey,
     Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -24,10 +27,16 @@ from app.models.enums import (
     ActorType,
     ConsentAction,
     DataRequestKind,
+    EndReason,
     InterviewMode,
     InterviewStatus,
+    LiveSessionStatus,
+    Provenance,
+    RecordingStatus,
     RequestStatus,
+    ReviewStatus,
     Role,
+    SignalKind,
     enum_column,
 )
 
@@ -276,6 +285,147 @@ class DeviceCheck(Base):
     created_at: Mapped[datetime] = _created()
 
 
+# --------------------------------------------------------------------- live interviews
+#
+# Time inside a live session is `t_ms`: milliseconds since the session opened, on the
+# server's clock. Clients are told their offset when they join and send monotonic times
+# relative to it, so video, transcript, signals and observations share one timeline.
+
+
+class LiveSession(Base):
+    """One opening of the interview room. An interview normally has exactly one."""
+
+    __tablename__ = "live_sessions"
+    __table_args__ = (
+        # At most one open room per interview, enforced by the database.
+        Index(
+            "uq_live_session_open",
+            "interview_id",
+            unique=True,
+            postgresql_where=text("status = 'open'"),
+            sqlite_where=text("status = 'open'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    interview_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("interviews.id"), index=True)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    status: Mapped[LiveSessionStatus] = mapped_column(
+        enum_column(LiveSessionStatus), default=LiveSessionStatus.OPEN
+    )
+    opened_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    started_at: Mapped[datetime] = _created()
+    candidate_joined_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    end_reason: Mapped[EndReason | None] = mapped_column(enum_column(EndReason), nullable=True)
+
+    interview: Mapped[Interview] = relationship()
+
+
+class SignalSample(Base):
+    """A per-second summary measured on the candidate's device. Never images or audio."""
+
+    __tablename__ = "signal_samples"
+    __table_args__ = (Index("ix_signal_session_kind_t", "session_id", "kind", "t_ms"),)
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("live_sessions.id"))
+    kind: Mapped[SignalKind] = mapped_column(enum_column(SignalKind))
+    t_ms: Mapped[int] = mapped_column(Integer)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class TranscriptSegment(Base):
+    __tablename__ = "transcript_segments"
+    __table_args__ = (Index("ix_transcript_session_t", "session_id", "start_ms"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("live_sessions.id"))
+    speaker: Mapped[str] = mapped_column(String(20), default="candidate")
+    start_ms: Mapped[int] = mapped_column(Integer)
+    end_ms: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    # Mean token probability from the speech model (0..1), not a measure of the speaker.
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    engine: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = _created()
+
+
+class ObservationCategory(Base):
+    """Categories an organisation uses to file and filter observations. Built-in ones map
+    to measurements; custom ones are for interviewers' own tags (e.g. "Technical depth")."""
+
+    __tablename__ = "observation_categories"
+    __table_args__ = (UniqueConstraint("org_id", "key"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    key: Mapped[str] = mapped_column(String(60))
+    label: Mapped[str] = mapped_column(String(80))
+    description: Mapped[str] = mapped_column(Text, default="")
+    built_in: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Built-in categories can be hidden from the live view but not deleted.
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Shown as a one-click tag in the live room (custom categories only).
+    quick_tag: Mapped[bool] = mapped_column(Boolean, default=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=100)
+    created_at: Mapped[datetime] = _created()
+
+
+class Observation(Base):
+    __tablename__ = "observations"
+    __table_args__ = (Index("ix_observation_session_t", "session_id", "t_ms"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("live_sessions.id"))
+    t_ms: Mapped[int] = mapped_column(Integer)
+    end_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    category_key: Mapped[str] = mapped_column(String(60))
+    provenance: Mapped[Provenance] = mapped_column(enum_column(Provenance))
+    title: Mapped[str] = mapped_column(String(200))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    # How reliable the underlying measurement was (0..1); None when not applicable.
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Measurements the observation rests on, so a reviewer can check it.
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # Rule id, model name, or "user:<id>".
+    source: Mapped[str] = mapped_column(String(120))
+    author_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    review_status: Mapped[ReviewStatus] = mapped_column(
+        enum_column(ReviewStatus), default=ReviewStatus.UNREVIEWED
+    )
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = _created()
+
+
+class Recording(Base):
+    """An encrypted recording of the candidate's camera and microphone for one join."""
+
+    __tablename__ = "recordings"
+
+    id: Mapped[uuid.UUID] = _pk()
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("live_sessions.id"), index=True)
+    status: Mapped[RecordingStatus] = mapped_column(
+        enum_column(RecordingStatus), default=RecordingStatus.RECORDING
+    )
+    mime_type: Mapped[str] = mapped_column(String(80))
+    # Session time at which the first frame was captured.
+    offset_ms: Mapped[int] = mapped_column(Integer)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    # Storage key (relative path) of the finalised encrypted file.
+    storage_key: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Per-recording data key, wrapped (encrypted) with the server's master key.
+    wrapped_key: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = _created()
+    finalised_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
 # --------------------------------------------------------------------- audit
 
 
@@ -312,8 +462,14 @@ __all__ = [
     "InterviewInterviewer",
     "Invitation",
     "Job",
+    "LiveSession",
     "MonitoringNotice",
+    "Observation",
+    "ObservationCategory",
     "Organization",
+    "Recording",
+    "SignalSample",
     "StaffSession",
+    "TranscriptSegment",
     "User",
 ]

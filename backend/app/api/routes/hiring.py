@@ -47,6 +47,7 @@ from app.schemas import (
     NoticeOut,
 )
 from app.services import audit
+from app.services.access import can_access
 from app.services.interviews import (
     TERMINAL,
     consent_state,
@@ -54,7 +55,7 @@ from app.services.interviews import (
     open_request_count,
     refresh_status,
 )
-from app.services.notice import REQUIRED_SCOPES, ensure_current_notice
+from app.services.notice import notice_out
 
 router = APIRouter(prefix="/api", tags=["hiring"])
 
@@ -71,12 +72,16 @@ def _not_found() -> HTTPException:
 
 
 @router.get("/notice/current", response_model=NoticeOut)
-def current_notice(_: StaffContext = ANY_STAFF, db: Session = Depends(get_db)) -> NoticeOut:
+def current_notice(ctx: StaffContext = ANY_STAFF, db: Session = Depends(get_db)) -> NoticeOut:
     """The disclosure candidates see, so staff know exactly what was agreed to."""
-    n = ensure_current_notice(db)
-    return NoticeOut(
-        version=n.version, sha256=n.sha256, body=n.body, required_scopes=list(REQUIRED_SCOPES)
-    )
+    return notice_out(db, org_name=ctx.user.org.name, retention_days=ctx.user.org.retention_days)
+
+
+@router.get("/public/privacy-notice", response_model=NoticeOut)
+def public_privacy_notice(db: Session = Depends(get_db)) -> NoticeOut:
+    """The complete privacy notice, readable without signing in (for example from an
+    expired invitation, or before opening one)."""
+    return notice_out(db)
 
 
 # ------------------------------------------------------------------ jobs
@@ -169,9 +174,7 @@ def create_candidate(
 
 def _visible_interview(db: Session, ctx: StaffContext, interview_id: uuid.UUID) -> Interview:
     iv = db.get(Interview, interview_id)
-    if iv is None or iv.org_id != ctx.user.org_id:
-        raise _not_found()
-    if ctx.user.role == Role.INTERVIEWER and ctx.user.id not in {u.id for u in iv.interviewers}:
+    if iv is None or not can_access(ctx.user, iv):
         raise _not_found()
     return iv
 

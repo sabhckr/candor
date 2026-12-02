@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ConsentStep, WelcomeStep } from "@/components/candidate/consent-step";
 import { DeviceStep } from "@/components/candidate/device-step";
 import { CandidateFrame } from "@/components/candidate/frame";
+import { InterviewRoom } from "@/components/candidate/interview-room";
 import { AccommodationStep, WaitingRoom } from "@/components/candidate/waiting-room";
 import { useCandidatePortal } from "@/lib/candidate";
 import type { Portal } from "@/lib/api";
@@ -11,10 +12,12 @@ import type { Portal } from "@/lib/api";
 type View = "auto" | "consent" | "device" | "accommodation";
 
 /** Which step the server state implies, unless the candidate navigated elsewhere. */
-function stepFor(p: Portal): "welcome" | "declined" | "device" | "waiting" | "closed" {
+function stepFor(p: Portal): "welcome" | "renew" | "declined" | "device" | "waiting" | "closed" {
   if (p.status === "cancelled" || p.status === "completed") return "closed";
   if (p.mode === "alternative") return "waiting";
   if (!p.consent) return "welcome";
+  // Agreed to an older version: the current one must be read and agreed to again.
+  if (!p.consent.is_current) return "renew";
   if (p.status === "consent_declined") return "declined";
   if (p.status === "ready" || p.status === "in_progress") return "waiting";
   return "device";
@@ -23,15 +26,18 @@ function stepFor(p: Portal): "welcome" | "declined" | "device" | "waiting" | "cl
 export default function JoinPage() {
   const { state, refresh } = useCandidatePortal();
   const [view, setView] = useState<View>("auto");
+  // Once joined, the room stays on screen (even through its own ending) until dismissed.
+  const [inRoom, setInRoom] = useState(false);
 
-  // Keep the waiting room current (e.g. HR resolves a request) without hammering the API.
+  // Keep the waiting room current (the room opening, HR replying to a request) without
+  // hammering the API.
   useEffect(() => {
-    if (state.kind !== "ready") return;
+    if (state.kind !== "ready" || inRoom) return;
     const t = setInterval(() => {
       if (document.visibilityState === "visible") void refresh();
-    }, 15000);
+    }, 5000);
     return () => clearInterval(t);
-  }, [state.kind, refresh]);
+  }, [state.kind, inRoom, refresh]);
 
   if (state.kind === "loading") {
     return (
@@ -56,6 +62,14 @@ export default function JoinPage() {
     setView("auto");
   };
 
+  if (inRoom) {
+    return (
+      <CandidateFrame org={p.org_name} wide>
+        <InterviewRoom portal={p} onDone={() => { setInRoom(false); void after(); }} />
+      </CandidateFrame>
+    );
+  }
+
   if (auto === "closed") {
     return (
       <CandidateFrame org={p.org_name}>
@@ -69,10 +83,10 @@ export default function JoinPage() {
     );
   }
 
-  if (view === "consent") {
+  if (view === "consent" || (auto === "renew" && view === "auto")) {
     return (
       <CandidateFrame org={p.org_name} step={1}>
-        <ConsentStep onDone={after} />
+        <ConsentStep onDone={after} renewal={auto === "renew"} />
       </CandidateFrame>
     );
   }
@@ -106,7 +120,7 @@ export default function JoinPage() {
   }
   return (
     <CandidateFrame org={p.org_name} step={3}>
-      <WaitingRoom portal={p} onRecheck={() => setView("device")} onAccommodation={() => setView("accommodation")} />
+      <WaitingRoom portal={p} onRecheck={() => setView("device")} onAccommodation={() => setView("accommodation")} onJoin={() => setInRoom(true)} />
     </CandidateFrame>
   );
 }

@@ -32,29 +32,27 @@ handles sensitive evidence:
 ## 2. System overview
 
 ```
-             Candidate browser                        Interviewer / HR browser
-   ┌────────────────────────────────┐        ┌──────────────────────────────────┐
-   │ Next.js candidate flow          │        │ Next.js staff workspace           │
-   │  consent · device check · room  │        │  dashboard · interview · reports  │
-   │  on-device CV/audio (Phase 4)   │        │                                   │
-   └───────┬──────────────┬──────────┘        └──────────┬────────────┬──────────┘
-           │ HTTPS /api   │ WebRTC media (Phase 3)       │ HTTPS /api │ WebSocket events
-           ▼              ▼                              ▼            ▼
-   ┌──────────────────────────────┐   ┌───────────────────────────────────────────┐
-   │ Next.js server (same origin) │   │ SFU (LiveKit, self-hosted) + TURN (coturn) │
-   │  proxies /api → FastAPI      │   └───────────────────────────────────────────┘
-   └──────────────┬───────────────┘
-                  ▼
-   ┌──────────────────────────────────────────────────────────────────────────────┐
-   │ FastAPI (Python 3.12)                                                         │
-   │  auth · orgs · hiring · invitations · consent · device checks · audit        │
-   │  realtime signalling/tokens (P3) · event ingest (P4/5) · reports (P6)         │
-   └──────┬──────────────────────┬───────────────────────────┬────────────────────┘
-          ▼                      ▼                           ▼
-     PostgreSQL 17          Redis (rate limits,         Analytics workers (P4+)
-     (system of record)     pub/sub, job queue)         Whisper ASR · LLM · reports
-                                                         → S3-compatible storage
-                                                           (SSE-KMS, per-org keys)
+           Candidate browser                               Interviewer / HR browser
+ ┌─────────────────────────────────────┐          ┌──────────────────────────────────────┐
+ │ consent · device check · room       │◀────────▶│ live room · replay · categories      │
+ │ MediaPipe face/hands/pose (on device)│ WebRTC   │ video + panels + timeline + feed     │
+ │ audio meter + speech segmentation    │ media    │                                      │
+ │ MediaRecorder (if agreed)            │ (P2P)    │                                      │
+ └──────┬─────────────────┬────────────┘          └──────┬──────────────────┬────────────┘
+        │ HTTPS /api      │ WebSocket /api/ws/live        │ HTTPS /api       │ WebSocket
+        ▼                 ▼ (signalling, measurements,    ▼                  ▼ (signalling,
+ ┌─────────────────────────┐   speech audio)       ┌──────────────────────────┐  live feed)
+ │ Next.js (same origin)   │──────────────────────▶│ FastAPI (single process) │
+ │ proxies /api and /api/ws│                       │  REST · realtime hub     │
+ └─────────────────────────┘                       │  rules engine · guardrail│
+                                                   │  faster-whisper (CPU)    │
+                                                   │  Claude descriptions     │
+                                                   └───┬─────────┬───────┬────┘
+                                                       ▼         ▼       ▼
+                                                 PostgreSQL  media/  Anthropic API
+                                                             (AES-GCM (optional;
+                                                             recordings) numbers +
+                                                                     transcript only)
 ```
 
 **Why these boundaries**
@@ -64,10 +62,12 @@ handles sensitive evidence:
   policy is needed.
 * **FastAPI is the single authority** for authorisation, consent and audit. The Next.js
   server holds no secrets and makes no decisions.
-* **Media never transits FastAPI.** WebRTC goes through an SFU. FastAPI issues short-lived,
-  room-scoped SFU tokens only after checking consent.
-* **Analytics are consent-gated workers**, not inline request handlers, so a slow model
-  never blocks the interview and each module can be switched off per scope.
+* **Media never transits FastAPI.** WebRTC flows peer to peer; FastAPI only relays
+  signalling, and only to peers the agreement and the room allow.
+* **Measurement happens on the candidate's device**; the server receives numbers, checks
+  each message against the agreement in force, and stores and fans them out. Slow work
+  (transcription, AI descriptions) runs off the event loop, so a slow model never blocks
+  the interview, and each module is switched off by its own category.
 
 ## 3. Directory structure
 
@@ -78,10 +78,13 @@ candor/
 │   │   ├── core/                config, db, security (hashing/tokens), rate limiting
 │   │   ├── models/              SQLAlchemy models + enums (one module per concern)
 │   │   ├── schemas/             Pydantic request/response models (validated, bounded)
-│   │   ├── services/            domain rules: notice, interviews (state machine), audit
+│   │   ├── services/            domain rules: notice, interviews (state machine), audit,
+│   │   │                        live sessions, categories, guardrails, recordings
+│   │   ├── realtime/            WebSocket hub, event bus, rules engine, transcription,
+│   │   │                        AI descriptions
 │   │   ├── api/
 │   │   │   ├── deps.py          sessions, CSRF/Origin checks, role guards, rate limits
-│   │   │   └── routes/          auth · hiring · candidate   (realtime, analytics, reports →)
+│   │   │   └── routes/          auth · hiring · candidate · live
 │   │   ├── cli.py               `candor bootstrap`, `candor verify-audit`
 │   │   ├── devseed.py           labelled sample org for local development
 │   │   └── main.py              app factory, security headers, JSON logging
@@ -90,20 +93,26 @@ candor/
 ├── web/                         Next.js 16 (App Router, Cache Components) + Tailwind 4
 │   ├── src/app/
 │   │   ├── login/               staff sign-in
-│   │   ├── dashboard/           HR + interviewer workspace (thin server pages + view.tsx)
-│   │   └── join/                candidate flow and privacy centre
-│   ├── src/components/          ui primitives, candidate steps, staff shell
-│   ├── src/lib/                 typed API client (generated types), device checks, sessions
+│   │   ├── dashboard/           HR + interviewer workspace (thin server pages + view.tsx);
+│   │   │                        live/[sid] (live room), live/[sid]/replay, settings/categories
+│   │   ├── join/                candidate flow, interview room and privacy centre
+│   │   └── privacy-notice/      the complete privacy notice (public)
+│   ├── src/components/          ui primitives, candidate steps, live panels/timeline/feed
+│   ├── src/lib/                 typed API client, device checks, sessions
+│   │   └── live/                socket, WebRTC mesh, MediaPipe tracker, audio meter,
+│   │                            recorder, candidate and staff room controllers
+│   ├── public/worklets/         audio capture worklet
+│   ├── public/models, mediapipe MediaPipe models and runtime (fetched, not committed)
 │   └── e2e/                     Playwright, with Chrome's synthetic camera and microphone
-├── scripts/gen-api-types.sh     OpenAPI → TypeScript types
+├── scripts/                   gen-api-types.sh (OpenAPI → TS), fetch-vision-assets.sh
 ├── docs/                        architecture, security, roadmap, testing, deployment
 ├── docker-compose.yml           postgres, redis, api, web
 └── .github/workflows/ci.yml
 ```
 
-Planned additions: `backend/app/realtime/` (SFU tokens, room state), `backend/app/analytics/`
-(per-module workers), `backend/app/reports/`, `web/src/app/dashboard/interviews/[id]/room/`,
-`agent/` (optional managed desktop agent, Phase 5).
+Planned additions: `backend/app/reports/`, `agent/` (optional managed desktop agent,
+Phase 5). Run `scripts/fetch-vision-assets.sh` once to download the MediaPipe runtime and
+models into `web/public/`.
 
 ## 4. Database schema
 
@@ -143,20 +152,26 @@ scheduled ──invite──▶ invited ──consent ok + device ready──▶
 any pre-start state ──cancel──▶ cancelled (revokes links, ends candidate sessions)
 ```
 
+### Implemented (migration `d2f564ce0daf`, live interviews)
+
+| Table | Purpose | Key columns / rules |
+| --- | --- | --- |
+| `live_sessions` | one opening of the interview room | `status ∈ {open, ended}` (one open per interview, partial unique index), `started_at` is the session clock's zero, `end_reason ∈ {completed, consent_withdrawn, abandoned}` |
+| `signal_samples` | per-second measurements | `kind ∈ {visual, audio, tracking}`, `t_ms` on the session clock, validated JSON `data`; **written only if the agreement in force covers the matching category** |
+| `transcript_segments` | speech-to-text | `start_ms`, `end_ms`, `speaker` (candidate only today), `text`, `confidence`, `engine` |
+| `observation_categories` | per-org feed categories | built-ins (visibility, gaze, head pose, posture, hands, speech, audio, technical, summary, note) plus custom; `enabled`, `quick_tag`, `sort_order`; labels pass the wording guardrail |
+| `observations` | the feed | `provenance ∈ {detected, ai_description, needs_verification, human}`, `title`, `detail`, `confidence`, `evidence` JSON, `source` (rule id, model or user), review status |
+| `recordings` | encrypted session recordings | `status`, `offset_ms` on the session clock, `duration_ms`, wrapped per-recording data key |
+
 ### Planned
 
 | Table | Phase | Notes |
 | --- | --- | --- |
-| `interview_sessions` | 3 | actual start/end, pauses (camera interruption pauses the timer), SFU room id |
-| `connection_events` | 3 | join/leave, reconnects, frozen frame, bitrate drops |
-| `signal_events` | 4–5 | `(interview_id, t_ms, source, kind, value JSONB, confidence, model_version)`; partitioned by month; source ∈ gaze, audio, browser, device; **only written if the matching consent scope is on** |
-| `transcript_segments` | 4 | `t_start_ms`, `t_end_ms`, `speaker ∈ {candidate, interviewer}`, `text`, `asr_model`, `confidence` |
-| `ai_outputs` | 4–6 | structured LLM output with `prompt_version`, `model`, input refs, `provenance='ai'`; never overwritten |
-| `evaluations` / `evaluation_scores` | 6 | human scores per competency with evidence links; `provenance='human'` |
-| `notes` | 3 | interviewer notes, timestamped against the interview clock |
-| `reports` | 6 | immutable rendered report versions (PDF in object storage) + hash |
-| `media_objects` | 3 | recordings: object key, KMS key id, size, retention deadline |
-| `retention_jobs` | 2b | scheduled purge ledger (what was deleted, when, by which policy) |
+| `connection_events` | 3b | reconnects, bitrate drops, frozen frames |
+| `ai_outputs` | 6 | structured post-interview LLM output with prompt version and input refs |
+| `evaluations` / `evaluation_scores` | 6 | human scores per competency with evidence links |
+| `reports` | 6 | immutable rendered report versions + hash |
+| `retention_jobs` | 2b | purge ledger (what was deleted, when, by which policy) |
 
 ## 5. API design
 
@@ -184,81 +199,108 @@ and an allowed `Origin`.
 | `GET /api/interviews/{id}/audit` · `GET /api/audit/verify` | HR · admin | audit trail / chain verification |
 | `POST /api/candidate/session` | public, rate-limited | exchange invitation token for `candor_candidate` cookie |
 | `GET /api/candidate/me` · `GET /api/candidate/notice` | candidate | portal state, current notice |
-| `POST /api/candidate/consent` | candidate | initial decisions; must quote notice version + SHA-256 |
-| `PATCH /api/candidate/consent` · `POST …/consent/withdraw` | candidate | change / withdraw |
+| `POST /api/candidate/consent` | candidate | agree to (or decline) the single monitoring agreement; must quote notice version + SHA-256 |
+| `POST /api/candidate/consent/withdraw` | candidate | withdraw; ends any open room at once |
+| `GET /api/public/privacy-notice` | public | the complete privacy notice |
 | `POST /api/candidate/device-check` | candidate | measured results; server computes `ready` |
 | `POST /api/candidate/accommodations` · `POST …/data-requests` | candidate | requests |
 | `GET /api/candidate/privacy` | candidate | privacy centre data |
 | `GET /api/health` · `GET /api/health/probe` | public | liveness; bounded bandwidth probe |
+| `GET /api/live/capabilities` | staff | what this server can do (transcription, AI, recording), so the UI says "unavailable" honestly |
+| `POST/GET /api/interviews/{id}/live` | staff (assigned) | open the room (needs a current agreement; not for alternative format) / list sessions |
+| `POST /api/live/{sid}/end` | staff | end for everyone |
+| `GET /api/live/{sid}/replay` | staff | signals, transcript, observations, recordings, categories (audited) |
+| `POST /api/live/{sid}/observations` · `POST /api/observations/{id}/review` | staff | interviewer notes (wording-checked) / mark noted, dismissed or unreviewed |
+| `GET/POST/PATCH /api/observation-categories` | staff · HR | categories (labels wording-checked) |
+| `GET /api/candidate/live` | candidate | room open?, effective scopes, ICE servers |
+| `POST /api/candidate/live/recordings` · `PUT …/chunks/{seq}` · `POST …/finish` | candidate | recording upload (only with the recording category agreed) |
+| `GET /api/recordings/{id}/media` | staff | decrypted, seekable playback (Range); playback is audited |
+| `WS /api/ws/live/{sid}?role=candidate\|staff` | both | see §6 |
 
 ### Planned
 
 | Phase | Endpoints |
 | --- | --- |
 | 2b | `POST /api/data-requests/{id}/fulfil` (export bundle / erasure job), `PATCH /api/org/retention`, staff deactivation, password reset |
-| 3 | `POST /api/interviews/{id}/room-token` (SFU JWT, consent-checked), `POST …/start`, `…/end`, `WS /api/ws/interviews/{id}` (presence, connection events, notes) |
-| 4 | `POST /api/interviews/{id}/signals` (batched on-device measurements, scope-checked), `GET …/timeline`, `GET …/transcript` |
+| 3b | SFU room tokens (if we move off the P2P mesh), identity confirmation |
 | 5 | `POST /api/interviews/{id}/integrity-events`, agent enrolment endpoints |
 | 6 | `GET/POST …/evaluations`, `POST …/reports` (render), `GET /api/reports/{id}.pdf`, comparisons by job |
 
-## 6. Real-time video architecture (Phase 3)
+## 6. Real-time architecture (built)
 
-**Choice: self-hosted LiveKit SFU + coturn**, signalling authorised by FastAPI.
+**Media: peer-to-peer WebRTC mesh, signalled over Candor's own WebSocket.** Media never
+passes through Candor's servers. For each pair of peers the one with the smaller id makes
+the offer (no glare). This suits one candidate and one or two interviewers; larger panels
+and poor networks will need an SFU (LiveKit was the original plan and remains the upgrade
+path). **Production needs a TURN server** (`CANDOR_ICE_SERVERS`); without one, peers behind
+symmetric NAT cannot connect.
 
-* *Why an SFU, not peer-to-peer:* multiple interviewers, server-side recording when
-  consented, simulcast for poor connections, and a stable TURN path behind corporate NATs.
-  LiveKit is open source (Apache-2.0), self-hostable (keeps media in the customer's
-  jurisdiction), and has mature browser SDKs with adaptive stream and reconnection.
-* *Token flow:* the browser asks FastAPI for a room token. FastAPI checks the session, role
-  or assignment, interview state, and for candidates that `live_video`/`live_audio` are
-  granted. It then signs a short-lived (10 min, refreshable) LiveKit JWT scoped to one room
-  with publish/subscribe grants. Candidates may only publish camera and microphone. Screen
-  share is a separate, opt-in grant.
-* *Recording:* LiveKit Egress, started **only** if `session_recording` is granted. Output
-  goes to S3-compatible storage with SSE-KMS and a lifecycle rule matching the org's
-  retention.
-* *Connection monitoring:* client SDK events (reconnecting, quality changes, track
-  muted/ended) plus a frozen-frame detector (frame-diff on a downscaled canvas, the same
-  method as the device check) are posted over the WebSocket. Camera loss pauses the
-  interview clock and shows **neutral** notices to both sides ("Camera paused. Waiting to
-  reconnect").
-* *Unreliable networks:* simulcast (3 layers), adaptive stream, dynacast, audio priority
-  (Opus with DTX/FEC); the UI degrades to audio-only before dropping.
-* *Never secretly on:* tracks are created only inside the room page after an explicit
-  "Join" click, and stopped on leave, hide (React Activity) and unload. `Permissions-Policy`
-  restricts camera and microphone to the app origin.
+**The socket** (`/api/ws/live/{sid}?role=…`, `app/realtime/hub.py`):
 
-## 7. AI processing architecture (Phases 4–6)
+1. Origin must be allowed; the session cookie identifies the staff member or candidate;
+   staff must be able to see the interview; the room must be open; candidates need the
+   agreement in force.
+2. The first message must carry the CSRF token, or the socket closes.
+3. `welcome` returns the peer id, peers present, the session clock, effective scopes, ICE
+   servers, and for staff the capabilities and categories.
+4. Messages: `rtc` (relayed only to the named peer), `signal` (candidate → server: strict
+   schemas with `extra="forbid"`, scope-checked per message, refused with `rejected`),
+   binary speech frames (`<uint32 header len><JSON {t_ms,end_ms}><16 kHz int16 PCM>`,
+   only with `transcription` agreed), `ping`/`pong` (clock re-anchoring), and server pushes
+   (`signal`, `observation`, `observation_updated`, `transcript`, `scopes`,
+   `session_ended`). Rate gate per connection.
+5. A consent change is pushed to every live connection; scopes are re-read, and withdrawal
+   ends the session, which closes every socket and stops every device on the candidate's
+   side.
 
-Principles: **consent-gated, on-device first, provenance on every output, humans decide.**
+**Session clock.** `t_ms` = milliseconds since the room opened, on the server's clock.
+Clients anchor to it at `welcome` and re-anchor on each `pong` (half the round trip), so
+video, recording offsets, measurements, transcript and observations share one timeline.
 
-| Module | Where it runs | Input → output | Gate |
+**Fan-out caveat.** The event bus is in-process. With more than one API worker, rooms must
+be pinned to a worker or the bus moved to Redis pub/sub (planned).
+
+**Never secretly on.** The candidate's camera and microphone are requested only after
+they press *Join interview*, which lists what will switch on. A persistent *Monitoring
+active* bar lists the categories while in the room. Leaving, withdrawing, the interviewer
+ending the session, a scope being removed, a socket drop or page hide stops every track,
+tracker and upload (`lib/live/candidate-room.ts`). Turning the camera or microphone off
+pauses the measurements that use it and is reported to the interviewer as a detection, not
+as anything about the candidate.
+
+**Recording** (only with `session_recording` agreed): the candidate's browser records its
+own camera and microphone (MediaRecorder, 4 s chunks). Each chunk is AES-GCM encrypted on
+arrival with a per-recording data key, which is wrapped by a master key
+(`CANDOR_RECORDING_KEY`, required in production). At the end, chunks are remuxed with
+ffmpeg (`-c copy`) and stored as 1 MiB encrypted blocks, so playback can seek with HTTP
+Range requests without decrypting the whole file. Starting playback is audited.
+
+## 7. Observation pipeline (built)
+
+Principles: **agreement-gated, on device first, provenance on every output, humans decide.**
+
+| Stage | Where | What it produces | Gate |
 | --- | --- | --- | --- |
-| Face presence & framing | candidate browser (MediaPipe Face Landmarker, WASM/GPU) | frames → `face_present`, bbox, landmarks confidence | `live_video` (framing only) |
-| Gaze & head pose | candidate browser | 478 landmarks → iris-relative gaze vector (approx.), head yaw/pitch/roll, blink (EAR), 5-point calibration | `gaze_analytics` |
-| Audio environment | candidate browser (WebAudio + WebRTC VAD / Silero VAD ONNX) | mic → dBFS level, speech activity, overlap estimate | `audio_environment` |
-| Transcription | worker (faster-whisper, CTranslate2; or a Whisper-compatible API) | SFU audio tracks → timestamped segments | `transcription` |
-| Answer analysis | worker (LLM with JSON-schema structured output) | transcript + job requirements + CV claims → evidence links, claims to verify, follow-up questions | `answer_analysis` |
-| Reports | worker | all of the above + human evaluations → versioned PDF | n/a (staff) |
+| Face, gaze, head pose, blinks | candidate browser, MediaPipe Face Landmarker (GPU, CPU fallback) | face visible %, faces, image quality; head yaw/pitch/roll from landmark geometry; approximate gaze region (centre / their left / their right / up / down) from iris position and head pose, with confidence; direction changes | `visual_observation` |
+| Hands | MediaPipe Hand Landmarker | per hand (the candidate's own left/right): visibility, activity, movement bursts ("gestures"), recent path, region (face / torso / lower / edge) | `visual_observation` |
+| Posture and body | MediaPipe Pose Landmarker (lite) | shoulders visible, shoulder tilt, centre, scale (distance proxy) | `visual_observation` |
+| Audio | candidate browser, AudioWorklet + energy VAD with adaptive noise floor | level, peak, background level, speech fraction, clipping, current pause | `audio_observation` |
+| Transcription | server, faster-whisper `base.en` int8 on CPU (one worker) | timestamped segments with confidence | `transcription` |
+| Rules | server (`app/realtime/rules.py`) | **detected** observations when a stated threshold holds for a stated time (face not in view ≥ 5 s, more than one face ≥ 3 s, gaze away ≥ 6 s with confidence ≥ threshold, head turned ≥ 5 s, long pause, clipping, background noise, slow tracking, tracker state, camera/microphone switched off); **needs verification** for patterns (recurring glances, repeatedly out of view) | per category |
+| AI descriptions | server, Claude (`claude-opus-5-5`, structured JSON output), once a minute | plain-language summary of the last window's **numbers and transcript only** (no images, no audio) | `ai_descriptions`; off without an API key |
 
-* **On-device vision:** raw video frames never leave the browser for analytics. Only
-  derived numbers at 2–5 Hz, with confidence values, are sent. This minimises data and
-  works on ordinary laptops (MediaPipe runs at 15–30 fps on integrated GPUs, and we
-  sample less than that).
-* **Calibration and limits:** gaze is reported in coarse regions (on-screen centre,
-  on-screen edge, off-screen left/right/down) with confidence, never as precise points.
-  The UI always shows the limitations text from the notice next to gaze data.
-* **Prohibited inferences** (enforced in prompts, output schemas and code review): no
-  deception, honesty, personality, emotion, intelligence or "AI-written text" scores.
-  Output schemas have no fields for these, so the model cannot return them.
-* **Structured outputs:** every LLM call has a versioned prompt, a JSON schema, and stores
-  `model`, `prompt_version`, input references and output in `ai_outputs`. Statements cite
-  transcript segment ids; uncited statements are dropped.
-* **Timeline sync:** every signal carries `t_ms` on the interview clock (server-issued
-  start time + client monotonic offset, corrected via WebSocket ping), so video, transcript,
-  gaze and events align in replay.
-* **Queue:** Redis-backed job queue (RQ/Arq) to begin with; workers are stateless and
-  horizontally scalable. A model failure degrades the feature and never the interview.
+* **Raw video never leaves the browser for analysis.** Only per-second numbers are sent.
+* **One wording guardrail** (`app/services/guardrails.py`) covers rule text, AI output
+  (discarded if it matches), category labels and interviewer notes: nothing about honesty,
+  deception, cheating, intelligence, confidence, nervousness, emotion, stress or
+  personality.
+* **Directions are the candidate's own** ("toward their left"); the HR gaze grid and head
+  glyph are drawn as seen facing the candidate.
+* **Episodes are reported when they end** (or every 120 s while ongoing), with start, end,
+  duration and confidence. The live panels show the current state in the meantime.
+* **Unavailable is explicit.** Every panel says why it has nothing: not covered by the
+  agreement, camera switched off, tracker failed (with reason, e.g. low light), no recent
+  measurements, or the server capability is off.
 
 ## 8. Integrity signals (Phase 5) and what a web app can and cannot do
 
@@ -276,15 +318,18 @@ None is labelled as cheating.
 
 ## 9. Provenance as the product's visual contract
 
-Every displayed datum carries one of three marks, reserved for this purpose:
+Every observation carries one of four marks:
 
-* ◆ **Measured** (blue): deterministic measurements (device check, sound level, focus
-  events);
-* ◇ **AI interpretation** (violet): model output, always with model and prompt version;
-* ● **Human judgment** (amber): interviewer notes, scores, HR replies.
+* ◆ **Detected** (blue): a measurement crossed a stated threshold (device check, sound
+  level, face not in view). Approximate, never interpreted.
+* ◇ **AI description** (violet): model-written description of measurements, with model
+  name in `source`. Must be checked against the video.
+* **? Needs human verification** (amber): a pattern across measurements; explicitly not a
+  conclusion.
+* ● **Interviewer note** (brown): written by a person; wording-checked like everything else.
 
-Reports group content by provenance, so a reader can always tell fact from inference from
-opinion.
+Each machine observation can be marked *Noted* or *Dismissed* by a reviewer; dismissed
+items stay visible (dimmed) and can be hidden by a filter.
 
 ## 10. Roadmap
 
@@ -293,9 +338,9 @@ See [ROADMAP.md](ROADMAP.md) for the living TODO list. Summary:
 | Phase | Scope | State |
 | --- | --- | --- |
 | 1 | Repository inspection, architecture, threat model | **done** |
-| 2 | Auth, orgs, roles, jobs/rubrics, candidates, invitations, consent, accommodations, audit | **done (first slice)**; 2b: data-request fulfilment, retention jobs, password reset |
-| 3 | LiveKit video, interviewer room, connection monitoring, notes | next |
-| 4 | On-device face/gaze/audio, Whisper transcription, synchronised timeline | |
+| 2 | Auth, orgs, roles, jobs/rubrics, candidates, invitations, consolidated agreement, accommodations, audit | **done**; 2b: data-request fulfilment, retention jobs, password reset |
+| 3 | Live room: P2P video, WebSocket hub, notes, end/withdraw, encrypted recording | **done**; 3b: TURN in compose, SFU for panels, identity check |
+| 4 | On-device face/gaze/hands/posture/audio, transcription, rules, AI descriptions, synchronised timeline and replay | **done (first version)** |
 | 5 | Browser integrity events, optional desktop agent | |
 | 6 | Rubric scoring, competency evidence, reports, PDF export, comparisons | |
 | 7 | Hardening: CSP nonces, pen test, load test, accessibility audit, deployment | ongoing |

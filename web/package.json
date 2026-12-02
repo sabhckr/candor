@@ -12,6 +12,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "^1.2.3",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"

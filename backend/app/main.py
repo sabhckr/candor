@@ -9,9 +9,10 @@ from collections.abc import Awaitable, Callable
 from fastapi import FastAPI, Request, Response
 from sqlalchemy import text
 
-from app.api.routes import auth, candidate, hiring
+from app.api.routes import auth, candidate, hiring, live
 from app.core.config import get_settings
 from app.core.db import get_engine
+from app.realtime import hub
 
 
 class JsonFormatter(logging.Formatter):
@@ -87,6 +88,8 @@ def create_app() -> FastAPI:
     app.include_router(auth.staff_router)
     app.include_router(hiring.router)
     app.include_router(candidate.router)
+    app.include_router(live.router)
+    app.include_router(hub.router)
 
     @app.get("/api/health", tags=["ops"])
     def health() -> dict[str, str]:

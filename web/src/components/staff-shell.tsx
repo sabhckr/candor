@@ -14,8 +14,9 @@ function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   const nav = [
-    { href: "/dashboard", label: "Interviews", match: (p: string) => p === "/dashboard" || p.startsWith("/dashboard/interviews") },
+    { href: "/dashboard", label: "Interviews", match: (p: string) => p === "/dashboard" || p.startsWith("/dashboard/interviews") || p.startsWith("/dashboard/live") },
     { href: "/dashboard/jobs", label: "Roles & rubrics", match: (p: string) => p.startsWith("/dashboard/jobs") },
+    { href: "/dashboard/settings/categories", label: "Observation categories", match: (p: string) => p.startsWith("/dashboard/settings") },
   ];
 
   async function signOut() {
@@ -59,7 +60,7 @@ function Shell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-8">{children}</main>
+      <main className={cx("mx-auto w-full flex-1 px-5 py-8", path.startsWith("/dashboard/live") ? "max-w-[100rem]" : "max-w-6xl")}>{children}</main>
     </div>
   );
 }

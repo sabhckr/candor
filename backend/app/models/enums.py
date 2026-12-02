@@ -61,6 +61,46 @@ class ActorType(StrEnum):
     SYSTEM = "system"
 
 
+class LiveSessionStatus(StrEnum):
+    OPEN = "open"  # room opened by staff; candidate may join
+    ENDED = "ended"
+
+
+class EndReason(StrEnum):
+    COMPLETED = "completed"  # staff ended the interview normally
+    CONSENT_WITHDRAWN = "consent_withdrawn"
+    ABANDONED = "abandoned"  # closed by staff without completing (e.g. technical issue)
+
+
+class SignalKind(StrEnum):
+    VISUAL = "visual"  # face/hand/pose/gaze summary from the candidate's browser
+    AUDIO = "audio"  # speech activity, level and pauses from the candidate's browser
+    TRACKING = "tracking"  # tracker availability changes (started, unavailable, resumed)
+
+
+class Provenance(StrEnum):
+    """How an observation came to exist. Shown on every observation, always."""
+
+    DETECTED = "detected"  # a direct measurement crossed a defined threshold
+    AI_DESCRIPTION = "ai_description"  # a language model wrote a description of measurements
+    NEEDS_VERIFICATION = "needs_verification"  # a pattern only a person can interpret
+    HUMAN = "human"  # written or tagged by an interviewer
+
+
+class ReviewStatus(StrEnum):
+    UNREVIEWED = "unreviewed"
+    NOTED = "noted"  # a person looked at it and kept it
+    DISMISSED = "dismissed"  # a person judged it irrelevant or wrong
+
+
+class RecordingStatus(StrEnum):
+    RECORDING = "recording"
+    FINALISING = "finalising"
+    READY = "ready"
+    FAILED = "failed"
+    DELETED = "deleted"
+
+
 def enum_column(enum_cls: type[StrEnum]) -> SAEnum:
     return SAEnum(
         enum_cls,

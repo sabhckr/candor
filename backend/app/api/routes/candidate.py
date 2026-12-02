@@ -32,6 +32,7 @@ from app.models.enums import (
     InterviewStatus,
     RequestStatus,
 )
+from app.realtime.bus import notify_consent_changed
 from app.schemas import (
     AccommodationIn,
     AccommodationOut,
@@ -39,7 +40,6 @@ from app.schemas import (
     CandidateTokenIn,
     ConsentIn,
     ConsentRecordOut,
-    ConsentUpdateIn,
     CsrfOut,
     DataRequestIn,
     DataRequestOut,
@@ -51,16 +51,15 @@ from app.schemas import (
 from app.services import audit
 from app.services.interviews import (
     TERMINAL,
-    consent_action_for,
     consent_state,
     device_ready,
     latest_consent,
     latest_device_check,
-    normalise_decisions,
     refresh_status,
-    required_accepted,
 )
-from app.services.notice import REQUIRED_SCOPES, ensure_current_notice
+from app.services.live import announce_end, end_if_consent_lost, open_session_for
+from app.services.notice import SCOPE_KEYS, ensure_current_notice, notice_out
+from app.services.recording_jobs import finish_orphaned
 
 router = APIRouter(prefix="/api/candidate", tags=["candidate"])
 
@@ -78,11 +77,8 @@ def _audit(db: Session, iv: Interview, action: str, **details: object) -> None:
     )
 
 
-def _notice_out(db: Session) -> NoticeOut:
-    n = ensure_current_notice(db)
-    return NoticeOut(
-        version=n.version, sha256=n.sha256, body=n.body, required_scopes=list(REQUIRED_SCOPES)
-    )
+def _notice_out(db: Session, iv: Interview) -> NoticeOut:
+    return notice_out(db, org_name=iv.org.name, retention_days=iv.org.retention_days)
 
 
 def _open(iv: Interview) -> None:
@@ -175,6 +171,7 @@ def me(
         latest_device_check=DeviceCheckOut.model_validate(check) if check else None,
         accommodations=[AccommodationOut.model_validate(a) for a in _accommodations(db, iv)],
         data_requests=[DataRequestOut.model_validate(d) for d in _data_requests(db, iv)],
+        live_session_open=open_session_for(db, iv.id) is not None,
     )
 
 
@@ -200,9 +197,36 @@ def _data_requests(db: Session, iv: Interview) -> list[DataRequest]:
 
 @router.get("/notice", response_model=NoticeOut)
 def notice(
-    _: CandidateSession = Depends(get_candidate_session), db: Session = Depends(get_db)
+    sess: CandidateSession = Depends(get_candidate_session), db: Session = Depends(get_db)
 ) -> NoticeOut:
-    return _notice_out(db)
+    return _notice_out(db, sess.interview)
+
+
+def _consent_record(
+    db: Session, iv: Interview, request: Request, action: ConsentAction, agree: bool
+) -> ConsentRecord:
+    n = ensure_current_notice(db)
+    rec = ConsentRecord(
+        interview_id=iv.id,
+        candidate_id=iv.candidate_id,
+        notice_id=n.id,
+        notice_sha256=n.sha256,
+        action=action,
+        decisions=dict.fromkeys(SCOPE_KEYS, agree),
+        ip_hash=keyed_hash(client_ip(request)),
+        user_agent=(request.headers.get("user-agent") or "")[:400],
+    )
+    db.add(rec)
+    db.flush()
+    refresh_status(db, iv)
+    _audit(db, iv, f"consent.{action}", consent_id=str(rec.id), notice_version=n.version)
+    ended = end_if_consent_lost(db, iv)
+    db.commit()
+    notify_consent_changed(iv.id)
+    if ended is not None:
+        announce_end(ended)
+        finish_orphaned(db, ended.id)
+    return rec
 
 
 @router.post("/consent", response_model=ConsentRecordOut, status_code=201)
@@ -212,68 +236,21 @@ def give_consent(
     sess: CandidateSession = Depends(get_candidate_session),
     db: Session = Depends(get_db),
 ) -> ConsentRecord:
+    """Agree to the whole monitoring agreement, or ask for an alternative interview.
+
+    Used for the first decision and for any later change of mind."""
     iv = sess.interview
     _open(iv)
     n = ensure_current_notice(db)
     if body.notice_version != n.version or body.notice_sha256 != n.sha256:
         # The candidate saw an outdated notice; make them re-read the current one.
         raise HTTPException(status.HTTP_409_CONFLICT, "the monitoring notice has changed")
-    decisions = normalise_decisions(body.decisions)
     first = latest_consent(db, iv.id) is None
-    rec = ConsentRecord(
-        interview_id=iv.id,
-        candidate_id=iv.candidate_id,
-        notice_id=n.id,
-        notice_sha256=n.sha256,
-        action=consent_action_for(decisions, first=first),
-        decisions=decisions,
-        ip_hash=keyed_hash(client_ip(request)),
-        user_agent=(request.headers.get("user-agent") or "")[:400],
-    )
-    db.add(rec)
-    db.flush()
-    refresh_status(db, iv)
-    _audit(db, iv, f"consent.{rec.action}", consent_id=str(rec.id), notice_version=n.version)
-    db.commit()
-    return rec
-
-
-@router.patch("/consent", response_model=ConsentRecordOut)
-def update_consent(
-    body: ConsentUpdateIn,
-    request: Request,
-    sess: CandidateSession = Depends(get_candidate_session),
-    db: Session = Depends(get_db),
-) -> ConsentRecord:
-    """Change choices after the initial decision (the privacy centre uses this)."""
-    iv = sess.interview
-    _open(iv)
-    prev = latest_consent(db, iv.id)
-    if prev is None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "no consent decision recorded yet")
-    n = ensure_current_notice(db)
-    if prev.notice_sha256 != n.sha256:
-        raise HTTPException(status.HTTP_409_CONFLICT, "the monitoring notice has changed")
-    merged = normalise_decisions({**prev.decisions, **body.decisions})
-    action = ConsentAction.UPDATED if required_accepted(merged) else ConsentAction.DECLINED
-    if all(not v for v in merged.values()):
-        action = ConsentAction.WITHDRAWN
-    rec = ConsentRecord(
-        interview_id=iv.id,
-        candidate_id=iv.candidate_id,
-        notice_id=n.id,
-        notice_sha256=n.sha256,
-        action=action,
-        decisions=merged,
-        ip_hash=keyed_hash(client_ip(request)),
-        user_agent=(request.headers.get("user-agent") or "")[:400],
-    )
-    db.add(rec)
-    db.flush()
-    refresh_status(db, iv)
-    _audit(db, iv, f"consent.{action}", consent_id=str(rec.id))
-    db.commit()
-    return rec
+    if body.agree:
+        action = ConsentAction.GRANTED if first else ConsentAction.UPDATED
+    else:
+        action = ConsentAction.DECLINED
+    return _consent_record(db, iv, request, action, body.agree)
 
 
 @router.post("/consent/withdraw", response_model=ConsentRecordOut, status_code=201)
@@ -282,9 +259,12 @@ def withdraw_consent(
     sess: CandidateSession = Depends(get_candidate_session),
     db: Session = Depends(get_db),
 ) -> ConsentRecord:
-    return update_consent(
-        ConsentUpdateIn(decisions={k: False for k in normalise_decisions({})}), request, sess, db
-    )
+    """Always possible, whatever notice version was agreed to, and also mid-interview."""
+    iv = sess.interview
+    _open(iv)
+    if latest_consent(db, iv.id) is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "no agreement to withdraw")
+    return _consent_record(db, iv, request, ConsentAction.WITHDRAWN, False)
 
 
 @router.post("/device-check", response_model=DeviceCheckOut, status_code=201)
@@ -360,7 +340,7 @@ def privacy(
         .order_by(ConsentRecord.created_at)
     )
     return PrivacyOut(
-        notice=_notice_out(db),
+        notice=_notice_out(db, iv),
         consent_history=[ConsentRecordOut.model_validate(r) for r in history],
         accommodations=[AccommodationOut.model_validate(a) for a in _accommodations(db, iv)],
         data_requests=[DataRequestOut.model_validate(d) for d in _data_requests(db, iv)],

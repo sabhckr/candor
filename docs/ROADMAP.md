@@ -16,13 +16,16 @@ or a recorded manual check; anything else is marked.
 - ✅ Roles & rubrics (requirements, weighted competencies)
 - ✅ Candidates, interview scheduling, interviewer assignment, three interview formats
 - ✅ Invitation links (fragment token, one live link, expiry, revocation)
-- ✅ Versioned, hashed monitoring notice; granular opt-in consent; append-only records
-- ✅ Candidate onboarding: welcome → notice & consent → device check → waiting room
+- ✅ Versioned, hashed notice; **one consolidated monitoring agreement** (all categories,
+  purposes, retention, access, rights, alternative); complete public privacy notice;
+  agreement to an older version must be renewed; append-only records
+- ✅ Candidate onboarding: welcome → monitoring agreement → device check → waiting room
 - ✅ Real browser device check: camera resolution, lighting (luma), frozen frame, mic level
   and noise floor, RTT and throughput, WebRTC/fullscreen/secure-context support
 - ✅ Decline → alternative-arrangement flow; accommodation requests; HR resolution with
   format change; replies shown to the candidate
-- ✅ Candidate privacy centre: change or withdraw consent, request a copy or deletion, history
+- ✅ Candidate privacy centre: agreement status, withdraw (with confirmation), request a copy
+  or deletion, history
 - ✅ Hash-chained audit log + PostgreSQL append-only triggers + `candor verify-audit`
 - ✅ HR dashboard, interview detail, roles page; interviewer-scoped views
 
@@ -35,24 +38,46 @@ or a recorded manual check; anything else is marked.
 - 🔜 Manual check of the camera **success** path in Safari and Firefox (Chrome is covered by
   e2e with synthetic devices; the in-app browser pane blocks camera access)
 
-## Phase 3: interview MVP 🔜
+## Phase 3: live interview ✅ (first version)
 
-- ⬜ LiveKit + coturn in docker-compose; FastAPI room-token endpoint (consent-checked)
-- ⬜ Interviewer room: live candidate video, mic/camera status, connection quality, notes
-- ⬜ Candidate room: join after explicit click, neutral interruption notices, reconnection
-- ⬜ Interview clock with pause on camera loss; `interview_sessions`, `connection_events`
-- ⬜ WebSocket channel for presence and events (Redis pub/sub fan-out)
+- ✅ Room lifecycle: HR opens, candidate joins by explicit click, end for everyone; one open
+  room per interview; alternative-format interviews have no room
+- ✅ WebSocket hub: cookie + Origin + CSRF-hello authentication, presence, signalling relay,
+  per-message agreement checks, rate gate, consent changes pushed live
+- ✅ P2P WebRTC mesh (candidate ↔ interviewers); observe-only join for staff
+- ✅ Candidate room: visible "Monitoring active" bar, per-tracker status, camera/mic toggles
+  (pause measurement), Leave, Withdraw agreement; everything stops on leave, withdrawal,
+  end, scope removal, disconnect or page hide (e2e-tested)
+- ✅ Encrypted recording (per-recording key, seekable playback, audited), only if agreed
+- ✅ Interviewer notes with quick-tag categories, wording-checked
+- 🔜 TURN server in docker-compose (coturn) and documented `CANDOR_ICE_SERVERS`
+- 🔜 Redis pub/sub event bus so the API can run more than one worker
+- 🔜 Reconnect without losing the room (today a drop shows "Rejoin")
+- ⬜ SFU (LiveKit) for larger panels and poor networks; staff-to-staff video in panels
 - ⬜ Identity confirmation at start (one-time code or interviewer check)
-- ⬜ Recording via Egress, only with `session_recording` consent, to encrypted storage
+- ⬜ Interviewer audio transcription (today only the candidate's microphone is transcribed)
 
-## Phase 4: intelligence ⬜
+## Phase 4: live behavioural observation ✅ (first version)
 
-- ⬜ On-device MediaPipe face presence/framing, approximate gaze regions, head pose,
-  blinks; calibration; confidence values
-- ⬜ On-device audio environment: level, speech activity, overlap estimate
-- ⬜ Signal ingest endpoint with server-side scope checks; `signal_events` table
-- ⬜ Whisper-compatible transcription worker; timestamped transcript
-- ⬜ Synchronised timeline (video ↔ transcript ↔ signals) and attention timeline UI
+- ✅ On-device MediaPipe face (visibility, faces, quality), head pose, approximate gaze
+  regions with confidence, blinks, direction changes; GPU with CPU fallback; low-light state
+- ✅ Hands: left/right visibility, activity, movement bursts, trajectories, region
+- ✅ Posture: shoulders visible, tilt, distance proxy
+- ✅ Audio: level, background level, speech activity, pauses, clipping
+- ✅ Server transcription (faster-whisper, CPU), timestamped with confidence
+- ✅ Rules engine: detected episodes and needs-verification patterns, all wording-checked
+- ✅ AI descriptions (Claude, numbers + transcript only, discarded if they characterise
+  the person); clearly "unavailable" without an API key
+- ✅ HR live room: video + visibility/gaze/head-posture/hands/audio/transcript panels,
+  explicit unavailable states, observation feed with provenance filters and review,
+  synchronised timeline
+- ✅ Replay: recording synced to the timeline lanes, panels at the playhead, click to seek
+- ✅ Customisable observation categories (settings page)
+- 🔜 Show ongoing episodes in the feed while they last (today they appear when they end)
+- 🔜 Per-candidate gaze calibration step (today: uncalibrated, labelled approximate)
+- 🔜 Real-hardware check of tracking accuracy across lighting, glasses and skin tones,
+  with results published in the docs
+- 🔜 Retention purge for signals, transcripts, observations and recordings
 
 ## Phase 5: integrity ⬜
 

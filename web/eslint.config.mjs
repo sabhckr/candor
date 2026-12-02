@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Vendored third-party runtime, fetched by scripts/fetch-vision-assets.sh.
+    "public/mediapipe/**",
+    "test-results/**",
+    "playwright-report/**",
   ]),
 ]);
 

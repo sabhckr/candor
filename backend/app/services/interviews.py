@@ -23,14 +23,13 @@ from app.models import (
 )
 from app.models.enums import (
     ActorType,
-    ConsentAction,
     InterviewMode,
     InterviewStatus,
     RequestStatus,
 )
 from app.schemas import ConsentStateOut, DeviceCheckIn
 from app.services import audit
-from app.services.notice import REQUIRED_SCOPES, SCOPE_KEYS
+from app.services.notice import CURRENT_SHA256, REQUIRED_SCOPES
 
 TERMINAL = {InterviewStatus.COMPLETED, InterviewStatus.CANCELLED}
 
@@ -56,6 +55,7 @@ def consent_state(db: Session, interview_id: object) -> ConsentStateOut | None:
         decisions=rec.decisions,
         notice_version=notice.version,
         recorded_at=rec.created_at,
+        is_current=rec.notice_sha256 == CURRENT_SHA256,
     )
 
 
@@ -63,14 +63,25 @@ def required_accepted(decisions: dict[str, bool]) -> bool:
     return all(decisions.get(k, False) for k in REQUIRED_SCOPES)
 
 
-def normalise_decisions(raw: dict[str, bool]) -> dict[str, bool]:
-    unknown = set(raw) - set(SCOPE_KEYS)
-    if unknown:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, f"unknown scopes: {sorted(unknown)}"
-        )
-    # Anything not explicitly granted is off. Consent is opt-in.
-    return {k: bool(raw.get(k, False)) for k in SCOPE_KEYS}
+def agreement_in_force(rec: ConsentRecord | None) -> bool:
+    """The candidate agreed to the *current* notice. Older agreements don't cover
+    categories added since, so they require re-agreement rather than counting as consent."""
+    return (
+        rec is not None and rec.notice_sha256 == CURRENT_SHA256 and required_accepted(rec.decisions)
+    )
+
+
+def scope_allowed(db: Session, interview: Interview, scope: str) -> bool:
+    """Server-side gate for every live media and monitoring data path."""
+    if interview.mode == InterviewMode.ALTERNATIVE:
+        return False
+    rec = latest_consent(db, interview.id)
+    if rec is None or not agreement_in_force(rec):
+        return False
+    if interview.mode == InterviewMode.STANDARD:
+        # Video-only interviews carry live media but no observation of any kind.
+        return scope in ("live_video", "live_audio")
+    return bool(rec.decisions.get(scope))
 
 
 def device_ready(check: DeviceCheckIn) -> bool:
@@ -86,8 +97,7 @@ def device_ready(check: DeviceCheckIn) -> bool:
 def consent_satisfied(db: Session, interview: Interview) -> bool:
     if interview.mode == InterviewMode.ALTERNATIVE:
         return True
-    rec = latest_consent(db, interview.id)
-    return rec is not None and required_accepted(rec.decisions)
+    return agreement_in_force(latest_consent(db, interview.id))
 
 
 def latest_device_check(db: Session, interview_id: object) -> DeviceCheck | None:
@@ -111,6 +121,7 @@ def refresh_status(db: Session, interview: Interview) -> None:
     if (
         interview.mode != InterviewMode.ALTERNATIVE
         and rec is not None
+        and rec.notice_sha256 == CURRENT_SHA256
         and not required_accepted(rec.decisions)
     ):
         interview.status = InterviewStatus.CONSENT_DECLINED
@@ -177,9 +188,3 @@ def issue_invitation(db: Session, interview: Interview, actor: User) -> tuple[In
         details={"invitation_id": str(inv.id), "expires_at": inv.expires_at.isoformat()},
     )
     return inv, token
-
-
-def consent_action_for(decisions: dict[str, bool], *, first: bool) -> ConsentAction:
-    if not required_accepted(decisions):
-        return ConsentAction.DECLINED
-    return ConsentAction.GRANTED if first else ConsentAction.UPDATED

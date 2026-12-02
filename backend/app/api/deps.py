@@ -58,21 +58,30 @@ class StaffContext:
     session: StaffSession
 
 
+def staff_from_token(db: Session, token: str | None) -> StaffContext | None:
+    """Resolve a staff cookie without CSRF checks (callers add the check that fits)."""
+    if not token:
+        return None
+    sess = db.scalar(select(StaffSession).where(StaffSession.token_hash == token_digest(token)))
+    if (
+        sess is None
+        or sess.revoked_at is not None
+        or as_utc(sess.expires_at) <= utcnow()
+        or not sess.user.is_active
+    ):
+        return None
+    return StaffContext(user=sess.user, session=sess)
+
+
 def get_staff(request: Request, db: Session = Depends(get_db)) -> StaffContext:
     token = request.cookies.get(STAFF_COOKIE)
     if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not signed in")
-    sess = db.scalar(select(StaffSession).where(StaffSession.token_hash == token_digest(token)))
-    now = utcnow()
-    if (
-        sess is None
-        or sess.revoked_at is not None
-        or as_utc(sess.expires_at) <= now
-        or not sess.user.is_active
-    ):
+    ctx = staff_from_token(db, token)
+    if ctx is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session expired")
-    _check_csrf(request, sess.csrf_token)
-    return StaffContext(user=sess.user, session=sess)
+    _check_csrf(request, ctx.session.csrf_token)
+    return ctx
 
 
 def require_roles(*roles: Role) -> Callable[[StaffContext], StaffContext]:
@@ -91,10 +100,9 @@ ALL_STAFF = (Role.ORG_ADMIN, Role.HR_MANAGER, Role.INTERVIEWER)
 # ------------------------------------------------------------------ candidate
 
 
-def get_candidate_session(request: Request, db: Session = Depends(get_db)) -> CandidateSession:
-    token = request.cookies.get(CANDIDATE_COOKIE)
+def candidate_from_token(db: Session, token: str | None) -> CandidateSession | None:
     if not token:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "no candidate session")
+        return None
     sess = db.scalar(
         select(CandidateSession).where(CandidateSession.token_hash == token_digest(token))
     )
@@ -105,6 +113,16 @@ def get_candidate_session(request: Request, db: Session = Depends(get_db)) -> Ca
         or sess.interview.status == InterviewStatus.CANCELLED
         or sess.interview.candidate.erased_at is not None
     ):
+        return None
+    return sess
+
+
+def get_candidate_session(request: Request, db: Session = Depends(get_db)) -> CandidateSession:
+    token = request.cookies.get(CANDIDATE_COOKIE)
+    if not token:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "no candidate session")
+    sess = candidate_from_token(db, token)
+    if sess is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "candidate session expired")
     _check_csrf(request, sess.csrf_token)
     return sess

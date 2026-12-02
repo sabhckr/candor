@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, cx, ErrorText, formatWhen } from "@/components/ui";
+import { AgreementText } from "@/components/candidate/agreement";
+import { Button, ErrorText, formatWhen } from "@/components/ui";
 import { api, ApiError, type Notice, type NoticeBody, type Portal } from "@/lib/api";
 
 export function WelcomeStep({ portal, onNext }: { portal: Portal; onNext: () => void }) {
@@ -30,7 +31,7 @@ export function WelcomeStep({ portal, onNext }: { portal: Portal; onNext: () => 
       <div className="space-y-2 text-ink-2">
         <p>Before the interview we’ll ask you to:</p>
         <ol className="list-decimal space-y-1 pl-5">
-          <li>read how this interview is monitored and choose what you agree to,</li>
+          <li>read one short agreement about how the interview is monitored, and agree or ask for an alternative,</li>
           <li>check that your camera, microphone and connection work,</li>
           <li>wait in the waiting room until your interviewer is ready.</li>
         </ol>
@@ -38,119 +39,80 @@ export function WelcomeStep({ portal, onNext }: { portal: Portal; onNext: () => 
           It takes about five minutes. Nothing is switched on until you say so.
         </p>
       </div>
-      <Button onClick={onNext}>Read the monitoring notice</Button>
+      <Button onClick={onNext}>Read the monitoring agreement</Button>
     </div>
   );
 }
 
-export function ConsentStep({ onDone }: { onDone: () => void }) {
+export function ConsentStep({ onDone, renewal = false }: { onDone: () => void; renewal?: boolean }) {
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [decisions, setDecisions] = useState<Record<string, boolean>>({});
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"agree" | "alternative" | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
     api<Notice>("/api/candidate/notice").then(setNotice).catch((e: Error) => setError(e.message));
   }, []);
 
-  if (!notice) return error ? <ErrorText>{error}</ErrorText> : <p className="text-sm text-muted">Loading notice…</p>;
+  if (!notice) return error ? <ErrorText>{error}</ErrorText> : <p className="text-sm text-muted">Loading the agreement…</p>;
   const body = notice.body as unknown as NoticeBody;
-  const requiredOk = notice.required_scopes.every((k) => decisions[k]);
 
-  async function submit() {
+  async function decide(agree: boolean) {
     if (!notice) return;
-    setBusy(true);
+    setBusy(agree ? "agree" : "alternative");
     setError("");
     try {
       await api("/api/candidate/consent", {
         method: "POST",
-        body: { notice_version: notice.version, notice_sha256: notice.sha256, decisions },
+        body: { notice_version: notice.version, notice_sha256: notice.sha256, agree },
       });
       onDone();
     } catch (e) {
       setError(
         e instanceof ApiError && e.status === 409
-          ? "The notice was updated while you were reading. Please reload the page and review it again."
+          ? "The agreement was updated while you were reading. Please reload the page and review it again."
           : e instanceof Error
             ? e.message
-            : "Could not save your choices",
+            : "Could not save your decision",
       );
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div>
         <h1 className="font-display text-4xl leading-tight">{body.title}</h1>
-        <p className="mt-3 text-ink-2">{body.summary}</p>
-      </div>
-
-      <ul className="space-y-2 rounded-xl bg-accent-soft/60 p-4 text-sm text-accent-strong">
-        {body.principles.map((p) => (
-          <li key={p} className="flex gap-2">
-            <span aria-hidden="true">—</span>
-            <span>{p}</span>
-          </li>
-        ))}
-      </ul>
-
-      <fieldset className="space-y-3">
-        <legend className="mb-2 text-sm text-ink-2">
-          Choose what you agree to. Everything starts switched off.
-        </legend>
-        {body.scopes.map((s) => {
-          const on = !!decisions[s.key];
-          const id = `scope-${s.key}`;
-          return (
-            <div key={s.key} className={cx("card p-4 transition-colors", on && "border-accent/50")}>
-              <div className="flex items-start gap-3">
-                <input
-                  id={id}
-                  type="checkbox"
-                  checked={on}
-                  onChange={(e) => setDecisions((d) => ({ ...d, [s.key]: e.target.checked }))}
-                  className="mt-1 size-4 shrink-0 accent-[var(--color-accent)]"
-                  aria-describedby={`${id}-desc`}
-                />
-                <div className="min-w-0">
-                  <label htmlFor={id} className="font-medium">
-                    {s.title}
-                    <span className={cx("ml-2 rounded px-1.5 py-px text-[0.6875rem] font-semibold uppercase tracking-wide", s.required ? "bg-sunken text-ink-2" : "bg-transparent text-muted")}>
-                      {s.required ? "Needed for a monitored interview" : "Optional"}
-                    </span>
-                  </label>
-                  <div id={`${id}-desc`} className="mt-1 space-y-1 text-sm text-ink-2">
-                    <p>{s.description}</p>
-                    <p><span className="text-muted">Collects: </span>{s.collects}</p>
-                    <p><span className="text-muted">Limits: </span>{s.does_not}</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </fieldset>
-
-      <ul className="space-y-1 text-sm text-ink-2">
-        {body.rights.map((r) => <li key={r}>• {r}</li>)}
-      </ul>
-
-      <div aria-live="polite" className="space-y-3 border-t border-line pt-5">
-        {!requiredOk && (
-          <p className="text-sm text-ink-2">
-            Without camera and microphone this can’t be a monitored video interview. If you
-            continue, we’ll help you arrange an alternative. It won’t count against you.
+        {renewal && (
+          <p role="status" className="mt-4 rounded-lg bg-warn-soft px-3 py-2 text-sm text-ink">
+            This agreement has changed since you last agreed to it, so we need your decision
+            again. Nothing is monitored until you agree to the current version.
           </p>
         )}
+        <p className="mt-3 text-lg text-ink-2">{body.summary}</p>
+      </div>
+
+      <AgreementText body={body} orgName={notice.org_name} retentionDays={notice.retention_days} />
+
+      <section aria-labelledby="decide" className="card space-y-4 p-5">
+        <h2 id="decide" className="font-display text-2xl">Your decision</h2>
+        <p className="text-sm text-ink-2">
+          Agreeing covers all of the monitoring listed above, for this interview only. Nothing
+          starts now: your camera and microphone switch on only when you press Join in the
+          interview room, and everything stops when you leave or withdraw.
+        </p>
         <ErrorText>{error}</ErrorText>
         <div className="flex flex-wrap items-center gap-3">
-          <Button busy={busy} onClick={submit}>
-            {requiredOk ? "Agree and continue" : "Continue without monitoring"}
+          <Button busy={busy === "agree"} disabled={busy !== null} onClick={() => decide(true)}>
+            I agree to this monitoring
           </Button>
-          <span className="text-xs text-muted tabular">Notice version {notice.version}</span>
+          <Button variant="secondary" busy={busy === "alternative"} disabled={busy !== null} onClick={() => decide(false)}>
+            I’d like an alternative interview
+          </Button>
         </div>
-      </div>
+        <p className="text-xs text-muted tabular">
+          Agreement version {notice.version} · fingerprint {notice.sha256.slice(0, 12)}
+        </p>
+      </section>
     </div>
   );
 }

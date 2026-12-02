@@ -2,32 +2,42 @@
 
 **Interview intelligence that presents evidence and leaves decisions to people.**
 
-Candor is an HR-provided interview platform. Candidates join voluntarily after a transparent,
-versioned monitoring notice and choose, scope by scope, what they agree to. Interviewers
-get context labelled as **◆ measured**, **◇ AI interpretation** or **● human judgment**.
+Candor is an HR-provided interview platform. Candidates join voluntarily after one clearly
+worded monitoring agreement, with a full privacy notice and an alternative interview always
+available. Interviewers see live video beside approximate measurements, each labelled
+**◆ detected**, **◇ AI description**, **? needs human verification** or **● interviewer note**.
 Nothing in Candor rejects a candidate automatically, and declining monitoring leads to an
 alternative arrangement, not a penalty.
 
-## What works today (first vertical slice)
+## What works today
 
 | Area | Status |
 | --- | --- |
 | Staff sign-in, roles (admin / HR / interviewer), org isolation | working, tested |
 | Roles & rubrics, candidates, scheduling, interviewer assignment | working, tested |
 | Invitation links (fragment token, expiry, revocation) | working, tested |
-| Monitoring notice (versioned + hashed), granular opt-in consent | working, tested |
+| Consolidated monitoring agreement (versioned + hashed), public privacy notice | working, tested |
 | Candidate device check (camera, lighting, frozen frame, mic, network, browser) | working; e2e with synthetic devices |
 | Decline → alternative arrangement, accommodation requests, HR replies | working, tested |
-| Candidate privacy centre (change/withdraw consent, data requests, history) | working, tested |
+| Candidate privacy centre (agreement status, withdraw, data requests, history) | working, tested |
 | Hash-chained audit log + append-only DB triggers | working, tested |
-| Live video room, transcription, gaze/audio analytics, integrity events, reports | **not built yet**: shown in the UI as "Not in this build" |
+| Live interview room: P2P video, explicit Join, monitoring indicator, withdraw mid-interview | working; e2e with synthetic devices |
+| On-device face, approximate gaze, head pose, posture, hands, audio measurements | working; pipeline e2e-tested, accuracy not yet measured on real faces |
+| HR live room: panels, observation feed, notes, review, synchronised timeline | working; e2e |
+| Server transcription (faster-whisper) | working when the model is available; tested |
+| AI descriptions (Claude) | working with `ANTHROPIC_API_KEY`; shown as unavailable without it |
+| Encrypted recording and replay with timeline sync | working (needs ffmpeg); tested |
+| Custom observation categories | working, tested |
+| Browser integrity events, reports, scoring | **not built yet** |
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the full TODO list.
 
 ## Run it locally
 
-Requirements: Python 3.12, Node 22+, PostgreSQL 15+, Redis (optional; rate limits fall back
-to in-process for a single worker).
+Requirements: Python 3.12, Node 22+, PostgreSQL 15+, ffmpeg (for recordings), Redis
+(optional; rate limits fall back to in-process for a single worker). Optional:
+`ANTHROPIC_API_KEY` for AI descriptions. The first transcription downloads the Whisper
+`base.en` model (~140 MB) into `backend/media/models`.
 
 ```bash
 # 1. Backend
@@ -42,6 +52,7 @@ set -a && . ./.env && set +a
 
 # 2. Web (second terminal)
 cd web && npm install
+../scripts/fetch-vision-assets.sh          # MediaPipe runtime + models into web/public
 CANDOR_API_ORIGIN=http://127.0.0.1:8100 npx next dev -p 3100
 ```
 
@@ -75,8 +86,12 @@ Details, including the PostgreSQL run and what each suite covers, are in
 
 ## Limitations to know
 
-* Webcam gaze estimation (when built) is approximate. It varies with hardware, glasses,
-  lighting and individual differences, and is never evidence of dishonesty.
+* Webcam gaze, head pose and hand tracking are approximate. They vary with hardware,
+  glasses, lighting and individual differences, and Candor never treats them as evidence of
+  honesty, ability or anything else about the person.
+* Video is peer to peer: production needs a TURN server, and the API currently runs as a
+  single process (the live event bus is in memory).
+* Only the candidate's microphone is transcribed.
 * A normal website cannot see other tabs or applications, block extensions, or scan
   devices. Candor does not claim to.
 * `docker-compose.yml` and the Dockerfiles have not been run yet.

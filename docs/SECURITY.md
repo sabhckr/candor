@@ -68,13 +68,18 @@ Status: ✅ implemented and tested · 🟡 partial · 🔜 planned (phase).
 | --- | --- | --- |
 | Consent obtained on outdated text | client must quote notice version + SHA-256; mismatch → 409 | ✅ `test_stale_notice_is_rejected` |
 | Consent records edited after the fact | append-only table; PostgreSQL trigger rejects UPDATE/DELETE | ✅ `test_consent_records_are_append_only` |
-| Default-on monitoring | every scope defaults to off; unknown scopes rejected | ✅ `test_full_happy_path_reaches_ready`, `test_unknown_scope_is_rejected` |
+| Monitoring without an informed agreement | one consolidated agreement describing every category, purpose, retention, access and rights; all-or-nothing (partial agreements refused); nothing runs before it; an alternative format is always offered | ✅ `test_notice_is_one_agreement_covering_every_category`, `test_partial_consent_is_not_accepted` |
 | Declining monitoring penalised | decline routes to alternative-arrangement flow; status label is neutral ("Alternative needed"); no automated decision exists | ✅ |
 | Health data spreading through logs | accommodation details are never copied into the audit log or request logs | ✅ `test_accommodation_details_are_not_copied_into_audit` |
 | IP addresses retained | stored only as HMAC (`ip_hash`) | ✅ |
-| Analytics running without consent | every signal-ingest endpoint will check the matching scope server-side; `standard` mode disables analytics regardless of consent | 🔜 P4 (rule documented and tested at the consent layer) |
-| Camera on outside the session | camera requested only on explicit click; tracks stopped on effect cleanup, leave and unload; `Permissions-Policy` limits camera to the app origin | ✅ device check / 🔜 room |
-| Background people recorded | audio-environment module reports levels and overlap only; never transcribes or identifies background speakers | 🔜 P4 (design constraint) |
+| Analytics running without consent | every socket message is checked against the agreement in force (and the interview format) before it is stored or forwarded; refused messages get `rejected`; video-only interviews store no observation data | ✅ `test_scope_gate_follows_mode_and_agreement`, `test_video_only_interview_stores_no_observation_data` |
+| Monitoring continuing after withdrawal | withdrawal ends the room, pushes `session_ended`, closes sockets and finalises recordings; the candidate's browser stops every track first | ✅ `test_withdrawal_mid_interview_stops_everything`, e2e `live-room.spec.ts` |
+| Camera on outside the session | camera requested only after *Join interview*; visible "Monitoring active" bar; tracks stopped on leave, end, withdrawal, disconnect, page hide and unmount; `Permissions-Policy` limits camera to the app origin | ✅ e2e asserts no live tracks before Join and after withdrawal |
+| Socket hijacking | Origin allow-list, cookie auth, CSRF token required as the first message, assignment checked, closed rooms refused | ✅ `test_socket_*` |
+| Characterising the candidate | one guardrail over rule text, AI output (discarded), category labels and interviewer notes; AI sees numbers and transcript only | ✅ `test_every_rule_text_passes_the_guardrail`, `test_ai_text_with_characterisations_is_discarded`, `test_human_notes_and_reviews`, `test_custom_categories_and_guardrail` |
+| Recordings readable at rest | AES-GCM with a per-recording key wrapped by `CANDOR_RECORDING_KEY` (required in production); playback audited | ✅ `test_recording_is_encrypted_at_rest_and_seekable`, `test_recording_refused_without_agreement` |
+| Raw video sent to third parties | vision runs in the browser; MediaPipe runtime and models are served by Candor; the AI provider receives numbers and transcript text only | ✅ design + `test_ai_input_is_numbers_and_transcript_only` |
+| Background people recorded | audio measurement reports levels and speech activity only; transcription covers the candidate's microphone; nothing identifies speakers | ✅ design constraint |
 | Over-retention | per-org `retention_days`; purge jobs; S3 lifecycle rules | 🟡 field exists; 🔜 jobs (2b) |
 | Unfulfilled access/erasure requests | requests recorded and shown to HR | 🟡 fulfilment tooling 🔜 2b |
 
@@ -105,4 +110,10 @@ Status: ✅ implemented and tested · 🟡 partial · 🔜 planned (phase).
   never a decision input on its own.
 * A determined candidate can defeat any browser-based integrity signal. Candor surfaces
   events for conversation, not verdicts.
-* Invitation links are bearer tokens until identity verification lands in Phase 3.
+* Invitation links are bearer tokens until identity verification lands (Phase 3b).
+* Measurements are computed in the candidate's browser and can be altered by a determined
+  candidate. They are labelled as approximate client measurements, never proof.
+* Without a TURN server, media between some networks fails; with a third-party TURN
+  service, encrypted media (DTLS-SRTP) transits that service.
+* The AI description provider (Anthropic) receives per-minute numbers and transcript text
+  when `ai_descriptions` is agreed and an API key is configured.

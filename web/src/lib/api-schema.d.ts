@@ -93,6 +93,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/public/privacy-notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Public Privacy Notice
+         * @description The complete privacy notice, readable without signing in (for example from an
+         *     expired invitation, or before opening one).
+         */
+        get: operations["public_privacy_notice_api_public_privacy_notice_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs": {
         parameters: {
             query?: never;
@@ -343,16 +364,17 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Give Consent */
+        /**
+         * Give Consent
+         * @description Agree to the whole monitoring agreement, or ask for an alternative interview.
+         *
+         *     Used for the first decision and for any later change of mind.
+         */
         post: operations["give_consent_api_candidate_consent_post"];
         delete?: never;
         options?: never;
         head?: never;
-        /**
-         * Update Consent
-         * @description Change choices after the initial decision (the privacy centre uses this).
-         */
-        patch: operations["update_consent_api_candidate_consent_patch"];
+        patch?: never;
         trace?: never;
     };
     "/api/candidate/consent/withdraw": {
@@ -364,7 +386,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Withdraw Consent */
+        /**
+         * Withdraw Consent
+         * @description Always possible, whatever notice version was agreed to, and also mid-interview.
+         */
         post: operations["withdraw_consent_api_candidate_consent_withdraw_post"];
         delete?: never;
         options?: never;
@@ -432,6 +457,229 @@ export interface paths {
         };
         /** Privacy */
         get: operations["privacy_api_candidate_privacy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/live/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Capabilities */
+        get: operations["capabilities_api_live_capabilities_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/interviews/{interview_id}/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Rooms */
+        get: operations["list_rooms_api_interviews__interview_id__live_get"];
+        put?: never;
+        /** Open Room */
+        post: operations["open_room_api_interviews__interview_id__live_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/live/{session_id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End Room */
+        post: operations["end_room_api_live__session_id__end_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/live/{session_id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Replay */
+        get: operations["replay_api_live__session_id__replay_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/live/{session_id}/observations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Observation */
+        post: operations["add_observation_api_live__session_id__observations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/observations/{observation_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review Observation */
+        post: operations["review_observation_api_observations__observation_id__review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/observation-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Categories */
+        get: operations["list_categories_api_observation_categories_get"];
+        put?: never;
+        /** Create Category */
+        post: operations["create_category_api_observation_categories_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/observation-categories/{category_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Category */
+        patch: operations["update_category_api_observation_categories__category_id__patch"];
+        trace?: never;
+    };
+    "/api/candidate/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Candidate Live */
+        get: operations["candidate_live_api_candidate_live_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/live/recordings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Recording */
+        post: operations["start_recording_api_candidate_live_recordings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/live/recordings/{recording_id}/chunks/{seq}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Upload Chunk */
+        put: operations["upload_chunk_api_candidate_live_recordings__recording_id__chunks__seq__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/live/recordings/{recording_id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finish Recording */
+        post: operations["finish_recording_api_candidate_live_recordings__recording_id__finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recordings/{recording_id}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recording Media */
+        get: operations["recording_media_api_recordings__recording_id__media_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -601,6 +849,21 @@ export interface components {
              */
             email: string;
         };
+        /** CandidateLiveOut */
+        CandidateLiveOut: {
+            /** Session Id */
+            session_id: string | null;
+            /** Open */
+            open: boolean;
+            /** Scopes */
+            scopes: {
+                [key: string]: boolean;
+            };
+            /** Ice Servers */
+            ice_servers: {
+                [key: string]: unknown;
+            }[];
+        };
         /** CandidateOut */
         CandidateOut: {
             /**
@@ -647,11 +910,93 @@ export interface components {
             accommodations: components["schemas"]["AccommodationOut"][];
             /** Data Requests */
             data_requests: components["schemas"]["DataRequestOut"][];
+            /**
+             * Live Session Open
+             * @default false
+             */
+            live_session_open: boolean;
         };
         /** CandidateTokenIn */
         CandidateTokenIn: {
             /** Token */
             token: string;
+        };
+        /**
+         * CapabilitiesOut
+         * @description What this server can do, so the UI shows 'unavailable' honestly.
+         */
+        CapabilitiesOut: {
+            /**
+             * Transcription
+             * @enum {string}
+             */
+            transcription: "available" | "disabled" | "unavailable";
+            /** Transcription Detail */
+            transcription_detail: string;
+            /**
+             * Ai Descriptions
+             * @enum {string}
+             */
+            ai_descriptions: "available" | "disabled";
+            /** Ai Detail */
+            ai_detail: string;
+            /**
+             * Recording
+             * @enum {string}
+             */
+            recording: "available" | "unavailable";
+            /** Recording Detail */
+            recording_detail: string;
+        };
+        /** CategoryIn */
+        CategoryIn: {
+            /** Label */
+            label: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Quick Tag
+             * @default true
+             */
+            quick_tag: boolean;
+        };
+        /** CategoryOut */
+        CategoryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Description */
+            description: string;
+            /** Built In */
+            built_in: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Quick Tag */
+            quick_tag: boolean;
+            /** Sort Order */
+            sort_order: number;
+        };
+        /** CategoryUpdateIn */
+        CategoryUpdateIn: {
+            /** Label */
+            label?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Quick Tag */
+            quick_tag?: boolean | null;
+            /** Sort Order */
+            sort_order?: number | null;
         };
         /** CompetencyIn */
         CompetencyIn: {
@@ -687,16 +1032,17 @@ export interface components {
          * @enum {string}
          */
         ConsentAction: "granted" | "declined" | "updated" | "withdrawn";
-        /** ConsentIn */
+        /**
+         * ConsentIn
+         * @description One decision on the whole agreement, pinned to the exact notice the candidate read.
+         */
         ConsentIn: {
             /** Notice Version */
             notice_version: string;
             /** Notice Sha256 */
             notice_sha256: string;
-            /** Decisions */
-            decisions: {
-                [key: string]: boolean;
-            };
+            /** Agree */
+            agree: boolean;
         };
         /** ConsentRecordOut */
         ConsentRecordOut: {
@@ -732,13 +1078,11 @@ export interface components {
              * Format: date-time
              */
             recorded_at: string;
-        };
-        /** ConsentUpdateIn */
-        ConsentUpdateIn: {
-            /** Decisions */
-            decisions: {
-                [key: string]: boolean;
-            };
+            /**
+             * Is Current
+             * @default true
+             */
+            is_current: boolean;
         };
         /** CsrfOut */
         CsrfOut: {
@@ -802,10 +1146,38 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * EndReason
+         * @enum {string}
+         */
+        EndReason: "completed" | "consent_withdrawn" | "abandoned";
+        /** EndSessionIn */
+        EndSessionIn: {
+            /**
+             * Reason
+             * @default completed
+             * @enum {string}
+             */
+            reason: "completed" | "abandoned";
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HumanObservationIn */
+        HumanObservationIn: {
+            /** T Ms */
+            t_ms: number;
+            /** Category Key */
+            category_key: string;
+            /** Title */
+            title: string;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
         };
         /** InterviewDetailOut */
         InterviewDetailOut: {
@@ -977,12 +1349,38 @@ export interface components {
             /** Competencies */
             competencies: components["schemas"]["CompetencyOut"][];
         };
+        /** LiveSessionOut */
+        LiveSessionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Interview Id
+             * Format: uuid
+             */
+            interview_id: string;
+            status: components["schemas"]["LiveSessionStatus"];
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Candidate Joined At */
+            candidate_joined_at: string | null;
+            /** Ended At */
+            ended_at: string | null;
+            end_reason: components["schemas"]["EndReason"] | null;
+        };
+        /**
+         * LiveSessionStatus
+         * @enum {string}
+         */
+        LiveSessionStatus: "open" | "ended";
         /** LoginIn */
         LoginIn: {
-            /**
-             * Email
-             * Format: email
-             */
+            /** Email */
             email: string;
             /** Password */
             password: string;
@@ -1023,6 +1421,54 @@ export interface components {
             };
             /** Required Scopes */
             required_scopes: string[];
+            /** Org Name */
+            org_name?: string | null;
+            /** Retention Days */
+            retention_days?: number | null;
+        };
+        /** ObservationOut */
+        ObservationOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /** T Ms */
+            t_ms: number;
+            /** End Ms */
+            end_ms: number | null;
+            /** Category Key */
+            category_key: string;
+            provenance: components["schemas"]["Provenance"];
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /** Confidence */
+            confidence: number | null;
+            /** Evidence */
+            evidence: {
+                [key: string]: unknown;
+            };
+            /** Source */
+            source: string;
+            /** Author Id */
+            author_id: string | null;
+            review_status: components["schemas"]["ReviewStatus"];
+            /** Reviewed At */
+            reviewed_at: string | null;
+            /** Review Note */
+            review_note: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** OrgOut */
         OrgOut: {
@@ -1071,10 +1517,65 @@ export interface components {
             retention_days: number;
         };
         /**
+         * Provenance
+         * @description How an observation came to exist. Shown on every observation, always.
+         * @enum {string}
+         */
+        Provenance: "detected" | "ai_description" | "needs_verification" | "human";
+        /** RecordingOut */
+        RecordingOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            status: components["schemas"]["RecordingStatus"];
+            /** Mime Type */
+            mime_type: string;
+            /** Offset Ms */
+            offset_ms: number;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** RecordingStartIn */
+        RecordingStartIn: {
+            /** Mime Type */
+            mime_type: string;
+            /** Offset Ms */
+            offset_ms: number;
+        };
+        /**
+         * RecordingStatus
+         * @enum {string}
+         */
+        RecordingStatus: "recording" | "finalising" | "ready" | "failed" | "deleted";
+        /**
          * RequestStatus
          * @enum {string}
          */
         RequestStatus: "open" | "acknowledged" | "resolved";
+        /** ReviewIn */
+        ReviewIn: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "noted" | "dismissed" | "unreviewed";
+            /** Note */
+            note?: string | null;
+        };
+        /**
+         * ReviewStatus
+         * @enum {string}
+         */
+        ReviewStatus: "unreviewed" | "noted" | "dismissed";
         /**
          * Role
          * @enum {string}
@@ -1086,6 +1587,43 @@ export interface components {
             org: components["schemas"]["OrgOut"];
             /** Csrf Token */
             csrf_token: string;
+        };
+        /** SessionReplayOut */
+        SessionReplayOut: {
+            session: components["schemas"]["LiveSessionOut"];
+            /** Candidate Name */
+            candidate_name: string;
+            /** Mode */
+            mode: string;
+            /** Scopes */
+            scopes: {
+                [key: string]: boolean;
+            };
+            /** Signals */
+            signals: components["schemas"]["SignalOut"][];
+            /** Transcript */
+            transcript: components["schemas"]["TranscriptOut"][];
+            /** Observations */
+            observations: components["schemas"]["ObservationOut"][];
+            /** Recordings */
+            recordings: components["schemas"]["RecordingOut"][];
+            /** Categories */
+            categories: components["schemas"]["CategoryOut"][];
+        };
+        /**
+         * SignalKind
+         * @enum {string}
+         */
+        SignalKind: "visual" | "audio" | "tracking";
+        /** SignalOut */
+        SignalOut: {
+            kind: components["schemas"]["SignalKind"];
+            /** T Ms */
+            t_ms: number;
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
         };
         /** StaffCreateIn */
         StaffCreateIn: {
@@ -1099,6 +1637,26 @@ export interface components {
             role: components["schemas"]["Role"];
             /** Password */
             password: string;
+        };
+        /** TranscriptOut */
+        TranscriptOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Speaker */
+            speaker: string;
+            /** Start Ms */
+            start_ms: number;
+            /** End Ms */
+            end_ms: number;
+            /** Text */
+            text: string;
+            /** Confidence */
+            confidence: number | null;
+            /** Engine */
+            engine: string;
         };
         /** UserOut */
         UserOut: {
@@ -1262,6 +1820,26 @@ export interface operations {
         };
     };
     current_notice_api_notice_current_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeOut"];
+                };
+            };
+        };
+    };
+    public_privacy_notice_api_public_privacy_notice_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -1776,39 +2354,6 @@ export interface operations {
             };
         };
     };
-    update_consent_api_candidate_consent_patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConsentUpdateIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsentRecordOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     withdraw_consent_api_candidate_consent_withdraw_post: {
         parameters: {
             query?: never;
@@ -1944,6 +2489,457 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrivacyOut"];
+                };
+            };
+        };
+    };
+    capabilities_api_live_capabilities_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilitiesOut"];
+                };
+            };
+        };
+    };
+    list_rooms_api_interviews__interview_id__live_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                interview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveSessionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_room_api_interviews__interview_id__live_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                interview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_room_api_live__session_id__end_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EndSessionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replay_api_live__session_id__replay_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionReplayOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_observation_api_live__session_id__observations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HumanObservationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObservationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_observation_api_observations__observation_id__review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                observation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObservationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_categories_api_observation_categories_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryOut"][];
+                };
+            };
+        };
+    };
+    create_category_api_observation_categories_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_category_api_observation_categories__category_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                category_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    candidate_live_api_candidate_live_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateLiveOut"];
+                };
+            };
+        };
+    };
+    start_recording_api_candidate_live_recordings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordingStartIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_chunk_api_candidate_live_recordings__recording_id__chunks__seq__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: string;
+                seq: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    finish_recording_api_candidate_live_recordings__recording_id__finish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recording_media_api_recordings__recording_id__media_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

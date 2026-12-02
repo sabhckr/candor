@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -35,6 +35,30 @@ class Settings(BaseSettings):
     login_rate_limit_per_minute: int = 10
     candidate_token_rate_limit_per_minute: int = 20
 
+    # ---- live interviews
+    # WebRTC ICE servers handed to browsers, as JSON, e.g.
+    # [{"urls": "turn:turn.example:3478", "username": "u", "credential": "p"}].
+    # Empty means direct connections only (fine on one network; production needs TURN).
+    ice_servers: list[dict[str, object]] = Field(default_factory=list)
+    # Where encrypted recordings are written.
+    media_dir: str = "media"
+    # Base64 of 32 random bytes; wraps each recording's data key. Required in production.
+    # In development a key is derived from secret_key so recordings still work.
+    recording_key: SecretStr | None = None
+    ffmpeg_path: str = "ffmpeg"
+
+    # Speech-to-text with faster-whisper, on this server.
+    transcription_enabled: bool = True
+    whisper_model: str = "base.en"
+    whisper_compute_type: str = "int8"
+
+    # AI-written descriptions via the Claude API. Off unless a key is configured.
+    anthropic_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("CANDOR_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY")
+    )
+    ai_model: str = "claude-opus-5-5"
+    ai_summary_interval_seconds: int = 60
+
     @field_validator("allowed_origins", mode="before")
     @classmethod
     def _split_origins(cls, v: object) -> object:
@@ -51,6 +75,8 @@ class Settings(BaseSettings):
                 raise ValueError("CANDOR_SECRET_KEY must be at least 32 characters")
             if not self.cookie_secure:
                 raise ValueError("CANDOR_COOKIE_SECURE must be true in production")
+            if self.recording_key is None:
+                raise ValueError("CANDOR_RECORDING_KEY must be set in production")
         return self
 
 

@@ -2,17 +2,17 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { Badge, Button, ErrorText, formatWhen, MODE_LABEL, NotYetBuilt } from "@/components/ui";
+import { Badge, Button, ErrorText, formatWhen, MODE_LABEL } from "@/components/ui";
+import { JoinCard } from "@/components/candidate/interview-room";
 import { api, type Portal, type Schemas } from "@/lib/api";
 
 const ENABLED_LABEL: Record<string, string> = {
   live_video: "Live camera",
   live_audio: "Live microphone",
   transcription: "Transcript",
-  gaze_analytics: "Approximate gaze",
-  audio_environment: "Room sound levels",
-  browser_integrity: "Interview page activity",
-  answer_analysis: "AI-assisted answer review",
+  visual_observation: "Visual observation",
+  audio_observation: "Audio observation",
+  ai_descriptions: "AI-written summaries",
   session_recording: "Recording",
 };
 
@@ -29,12 +29,14 @@ function useCountdown(iso: string) {
   return `${-mins} minutes ago`;
 }
 
-export function WaitingRoom({ portal, onRecheck, onAccommodation }: { portal: Portal; onRecheck: () => void; onAccommodation: () => void }) {
+export function WaitingRoom({ portal, onRecheck, onAccommodation, onJoin }: { portal: Portal; onRecheck: () => void; onAccommodation: () => void; onJoin: () => void }) {
   const when = useCountdown(portal.scheduled_start);
   const enabled = portal.mode === "alternative"
     ? []
     : Object.entries(portal.consent?.decisions ?? {}).filter(([, v]) => v).map(([k]) => k);
+  // Video-only interviews carry live media and nothing else, whatever was agreed.
   const analyticsOff = portal.mode === "standard";
+  const active = analyticsOff ? enabled.filter((k) => k === "live_video" || k === "live_audio") : enabled;
 
   return (
     <div className="space-y-6">
@@ -67,16 +69,19 @@ export function WaitingRoom({ portal, onRecheck, onAccommodation }: { portal: Po
         <section className="card p-5">
           <h2 className="font-medium">What will be on during the interview</h2>
           <ul className="mt-3 flex flex-wrap gap-2">
-            {enabled.map((k) => (
-              <li key={k}><Badge tone={analyticsOff && !["live_video", "live_audio"].includes(k) ? "neutral" : "accent"}>{ENABLED_LABEL[k] ?? k}</Badge></li>
+            {active.map((k) => (
+              <li key={k}><Badge tone="accent">{ENABLED_LABEL[k] ?? k}</Badge></li>
             ))}
           </ul>
           {analyticsOff && (
-            <p className="mt-3 text-sm text-muted">This is a video-only interview, so analytics stay off even where you allowed them.</p>
+            <p className="mt-3 text-sm text-muted">
+              This is a video-only interview: just the live call, with no observation,
+              transcript, AI summaries or recording.
+            </p>
           )}
           <p className="mt-3 text-sm text-ink-2">
-            Your camera is off now. It turns on only when the interview starts.{" "}
-            <Link href="/join/privacy" className="text-accent underline">Change your choices</Link>
+            Your camera is off now. It turns on only when you join the interview.{" "}
+            <Link href="/join/privacy" className="text-accent underline">Your agreement and privacy</Link>
           </p>
         </section>
       )}
@@ -86,11 +91,14 @@ export function WaitingRoom({ portal, onRecheck, onAccommodation }: { portal: Po
           You’ve agreed an alternative arrangement with the hiring team. They’ll contact you as
           agreed. You don’t need to keep this page open.
         </p>
+      ) : portal.live_session_open ? (
+        <JoinCard onJoin={onJoin} />
       ) : (
-        <NotYetBuilt title="Live interview room">
-          Joining the video call from this page arrives in the next release. For now your
-          interviewer will contact you at the scheduled time.
-        </NotYetBuilt>
+        <p className="card p-5 text-sm text-ink-2" aria-live="polite">
+          The interview room opens when your interviewer starts the interview. This page
+          updates on its own, and a <strong className="font-medium">Join interview</strong>{" "}
+          button will appear here.
+        </p>
       )}
 
       {portal.accommodations.some((a) => a.resolution_note) && (
@@ -162,7 +170,7 @@ export function AccommodationStep({ portal, declined, onBack, onSubmitted, onRec
         </h1>
         <p className="mt-2 text-ink-2">
           {declined
-            ? "You chose not to be monitored. That’s fine. Tell the hiring team what would work for you, for example a phone call, an in-person interview or a video call without analytics. Choosing this doesn’t count against you."
+            ? "You asked for an alternative to the monitored interview. That’s fine. Tell the hiring team what would work for you, for example a phone call, an in-person interview or a video call without any observation. Choosing this doesn’t count against you."
             : "Tell the hiring team what would help. Requests go only to the people organising your interview."}
         </p>
       </div>
@@ -215,7 +223,7 @@ export function AccommodationStep({ portal, declined, onBack, onSubmitted, onRec
       {declined && onReconsider && (
         <p className="text-sm text-ink-2">
           Changed your mind?{" "}
-          <button className="text-accent underline" onClick={onReconsider}>Review the monitoring notice again</button>
+          <button className="text-accent underline" onClick={onReconsider}>Review the monitoring agreement again</button>
         </p>
       )}
     </div>

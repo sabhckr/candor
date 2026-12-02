@@ -7,16 +7,15 @@ import { Badge, Button, cx, ErrorText, formatWhen } from "@/components/ui";
 import { api, ApiError, setCsrf, type NoticeBody, type Portal, type Privacy } from "@/lib/api";
 
 const ACTION_LABEL: Record<string, string> = {
-  granted: "You agreed",
-  declined: "You declined monitoring",
-  updated: "You changed your choices",
-  withdrawn: "You withdrew consent",
+  granted: "You agreed to the monitoring agreement",
+  declined: "You asked for an alternative interview",
+  updated: "You agreed again",
+  withdrawn: "You withdrew your agreement",
 };
 
 export default function PrivacyCentre() {
   const [portal, setPortal] = useState<Portal | null>(null);
   const [privacy, setPrivacy] = useState<Privacy | null>(null);
-  const [draft, setDraft] = useState<Record<string, boolean>>({});
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -30,7 +29,6 @@ export default function PrivacyCentre() {
         const pr = await api<Privacy>("/api/candidate/privacy");
         setPortal(p);
         setPrivacy(pr);
-        setDraft(p.consent?.decisions ?? {});
       })
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.status === 401) setUnauth(true);
@@ -62,8 +60,8 @@ export default function PrivacyCentre() {
   }
 
   const body = privacy.notice.body as unknown as NoticeBody;
-  const current = portal.consent?.decisions ?? {};
-  const dirty = body.scopes.some((s) => !!draft[s.key] !== !!current[s.key]);
+  const c = portal.consent;
+  const inForce = !!c && c.is_current && (c.action === "granted" || c.action === "updated");
   const closed = portal.status === "completed" || portal.status === "cancelled";
   const hasRequest = (kind: string) => privacy.data_requests.some((d) => d.kind === kind && d.status !== "resolved");
 
@@ -96,55 +94,64 @@ export default function PrivacyCentre() {
         {message && <p role="status" className="rounded-lg bg-ok-soft px-3 py-2 text-sm text-ok">{message}</p>}
       </div>
 
-      <section className="card mt-6 p-5" aria-labelledby="choices">
-        <h2 id="choices" className="font-display text-2xl">Your choices</h2>
-        {!portal.consent ? (
-          <p className="mt-2 text-sm text-muted">
-            You haven’t made any choices yet. <Link href="/join" className="text-accent underline">Review the monitoring notice</Link>.
+      <section className="card mt-6 p-5" aria-labelledby="agreement">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <h2 id="agreement" className="font-display text-2xl">Your monitoring agreement</h2>
+          {c && <span className="text-xs text-muted tabular">version {c.notice_version}</span>}
+        </div>
+        {!c ? (
+          <p className="mt-2 text-sm text-ink-2">
+            You haven’t decided yet. Nothing is monitored.{" "}
+            <Link href="/join" className="text-accent underline">Read the agreement</Link>
           </p>
-        ) : (
+        ) : inForce ? (
           <>
-            <ul className="mt-3 divide-y divide-line">
-              {body.scopes.map((s) => (
-                <li key={s.key} className="flex items-start justify-between gap-4 py-3">
-                  <label htmlFor={`p-${s.key}`} className="text-sm">
-                    <span className="font-medium">{s.title}</span>
-                    {s.required && <span className="ml-2 text-xs text-muted">needed for a monitored interview</span>}
-                    <span className="block text-ink-2">{s.description}</span>
-                  </label>
-                  <input
-                    id={`p-${s.key}`}
-                    type="checkbox"
-                    role="switch"
-                    aria-checked={!!draft[s.key]}
-                    disabled={closed}
-                    checked={!!draft[s.key]}
-                    onChange={(e) => setDraft((d) => ({ ...d, [s.key]: e.target.checked }))}
-                    className="mt-1 size-4 shrink-0 accent-[var(--color-accent)]"
-                  />
+            <p className="mt-2 text-sm text-ink-2">
+              <Badge tone="ok">In force</Badge>{" "}
+              You agreed on {formatWhen(c.recorded_at, { year: "numeric" })} to the following, for
+              this interview only. Monitoring runs only while you are in the interview room.
+            </p>
+            <ul className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+              {body.categories.map((cat) => (
+                <li key={cat.key} className="flex gap-2">
+                  <span aria-hidden="true" className="text-accent">✓</span>
+                  {cat.title}
                 </li>
               ))}
             </ul>
-            {!closed && (
-              <div className="mt-4 flex flex-wrap items-center gap-3">
-                <Button disabled={!dirty} busy={busy === "save"} onClick={() => act("save", () => api("/api/candidate/consent", { method: "PATCH", body: { decisions: draft } }), "Your choices are saved.")}>
-                  Save changes
-                </Button>
-                {confirmWithdraw ? (
-                  <span className="flex flex-wrap items-center gap-2 text-sm">
-                    Withdraw all consent? We’ll help you arrange an alternative.
-                    <Button variant="danger" busy={busy === "withdraw"} onClick={() => act("withdraw", () => api("/api/candidate/consent/withdraw", { method: "POST" }), "Consent withdrawn. Nothing will be monitored.").then(() => setConfirmWithdraw(false))}>
-                      Withdraw
-                    </Button>
-                    <Button variant="ghost" onClick={() => setConfirmWithdraw(false)}>Cancel</Button>
-                  </span>
-                ) : (
-                  <Button variant="ghost" onClick={() => setConfirmWithdraw(true)}>Withdraw all consent</Button>
-                )}
-              </div>
-            )}
           </>
+        ) : (
+          <p className="mt-2 text-sm text-ink-2">
+            <Badge tone="neutral">Not in force</Badge>{" "}
+            {!c.is_current
+              ? "The agreement has changed since you last decided. Nothing is monitored unless you agree to the current version."
+              : "Nothing is monitored. The hiring team will arrange an alternative with you."}{" "}
+            {!closed && (
+              <Link href="/join" className="text-accent underline">
+                {c.is_current ? "Review the agreement again" : "Review the new version"}
+              </Link>
+            )}
+          </p>
         )}
+        {inForce && !closed && (
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            {confirmWithdraw ? (
+              <span className="flex flex-wrap items-center gap-2 text-sm">
+                Withdraw your agreement? Monitoring stops at once, including during the interview,
+                and we’ll arrange an alternative.
+                <Button variant="danger" busy={busy === "withdraw"} onClick={() => act("withdraw", () => api("/api/candidate/consent/withdraw", { method: "POST" }), "Agreement withdrawn. Nothing will be monitored.").then(() => setConfirmWithdraw(false))}>
+                  Withdraw
+                </Button>
+                <Button variant="ghost" onClick={() => setConfirmWithdraw(false)}>Cancel</Button>
+              </span>
+            ) : (
+              <Button variant="danger" onClick={() => setConfirmWithdraw(true)}>Withdraw my agreement</Button>
+            )}
+          </div>
+        )}
+        <p className="mt-4 text-sm">
+          <Link href="/privacy-notice" className="text-accent underline underline-offset-2">Read the complete privacy notice</Link>
+        </p>
       </section>
 
       <section className="card mt-6 p-5" aria-labelledby="data">

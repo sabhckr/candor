@@ -2,18 +2,20 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { cx, Logo } from "@/components/ui";
 
-export const STEPS = ["Welcome", "Monitoring & consent", "Device check", "Waiting room"] as const;
+export const STEPS = ["Welcome", "Monitoring agreement", "Device check", "Waiting room"] as const;
 
 export function CandidateFrame({
   org,
   step,
   children,
   showPrivacyLink = true,
+  wide = false,
 }: {
   org?: string;
   step?: number;
   children: ReactNode;
   showPrivacyLink?: boolean;
+  wide?: boolean;
 }) {
   return (
     <div className="flex min-h-screen flex-col">
@@ -45,7 +47,7 @@ export function CandidateFrame({
           </ol>
         </nav>
       )}
-      <main className="mx-auto w-full max-w-3xl flex-1 px-5 py-8">{children}</main>
+      <main className={cx("mx-auto w-full flex-1 px-5 py-8", wide ? "max-w-5xl" : "max-w-3xl")}>{children}</main>
       <footer className="mx-auto w-full max-w-3xl px-5 pb-8 text-xs leading-relaxed text-muted">
         Candor presents observations to interviewers. It never makes hiring decisions, and
         nothing it measures is treated as proof of anything about you.

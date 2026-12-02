@@ -39,13 +39,19 @@ test("HR invites a candidate who consents, passes the device check and reaches t
   // The token is stripped from the address bar once exchanged for a cookie.
   expect(cand.url()).not.toContain("#");
 
-  await cand.getByRole("button", { name: "Read the monitoring notice" }).click();
-  const agree = cand.getByRole("button", { name: /continue/i });
-  await expect(agree).toHaveText("Continue without monitoring");
-  await cand.getByRole("checkbox", { name: /Live camera video/ }).check();
-  await cand.getByRole("checkbox", { name: /Live microphone audio/ }).check();
-  await expect(agree).toHaveText("Agree and continue");
-  await agree.click();
+  await cand.getByRole("button", { name: "Read the monitoring agreement" }).click();
+  // One consolidated agreement: every category, its purpose, retention, access and rights,
+  // with no per-item checkboxes to click through.
+  await expect(cand.getByRole("heading", { name: "Interview monitoring agreement" })).toBeVisible();
+  for (const category of ["Live camera video", "Speech-to-text transcript", "Visual observation", "AI-written summaries", "Session recording"]) {
+    await expect(cand.getByText(category, { exact: true })).toBeVisible();
+  }
+  await expect(cand.getByText("How long it is kept", { exact: true })).toBeVisible();
+  await expect(cand.getByText(/90 days after the interview/)).toBeVisible();
+  await expect(cand.getByRole("heading", { name: "Your rights" })).toBeVisible();
+  await expect(cand.getByRole("checkbox")).toHaveCount(0);
+  await expect(cand.getByRole("link", { name: "Read the complete privacy notice" })).toHaveAttribute("href", "/privacy-notice");
+  await cand.getByRole("button", { name: "I agree to this monitoring" }).click();
 
   await expect(cand.getByRole("heading", { name: "Check your setup" })).toBeVisible();
   await cand.getByRole("button", { name: "Start check" }).click();
@@ -62,7 +68,7 @@ test("HR invites a candidate who consents, passes the device check and reaches t
   // --- HR sees the measured result ------------------------------------------------------
   await hr.reload();
   await expect(hr.getByText("Ready to join")).toBeVisible();
-  await expect(hr.getByRole("region", { name: "Consent" }).getByText("Allowed").first()).toBeVisible();
+  await expect(hr.getByRole("region", { name: "Monitoring agreement" }).getByText("Agreed", { exact: true })).toBeVisible();
 
   await hrContext.close();
   await candContext.close();
@@ -85,17 +91,24 @@ test("declining monitoring leads to an alternative, and the candidate can recons
   const candContext = await browser.newContext();
   const cand = await candContext.newPage();
   await cand.goto(link.replace(/^https?:\/\/[^/]+/, ""));
-  await cand.getByRole("button", { name: "Read the monitoring notice" }).click();
-  await cand.getByRole("button", { name: "Continue without monitoring" }).click();
+  await cand.getByRole("button", { name: "Read the monitoring agreement" }).click();
+  await cand.getByRole("button", { name: "I’d like an alternative interview" }).click();
   await expect(cand.getByRole("heading", { name: "Let’s find another way" })).toBeVisible();
 
-  await cand.getByRole("button", { name: "Review the monitoring notice again" }).click();
-  await expect(cand.getByRole("heading", { name: "How this interview is monitored" })).toBeVisible();
+  await cand.getByRole("button", { name: "Review the monitoring agreement again" }).click();
+  await expect(cand.getByRole("heading", { name: "Interview monitoring agreement" })).toBeVisible();
 
   await hr.reload();
   await expect(hr.getByText("Alternative needed")).toBeVisible();
   await hrContext.close();
   await candContext.close();
+});
+
+test("the complete privacy notice is readable without an invitation", async ({ page }) => {
+  await page.goto("/privacy-notice");
+  await expect(page.getByRole("heading", { name: "Interview privacy notice" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Who is responsible" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your rights and how to use them" })).toBeVisible();
 });
 
 test("an invalid invitation link shows a clear, non-revealing message", async ({ page }) => {

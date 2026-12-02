@@ -20,21 +20,31 @@ export type AuditEvent = Schemas["AuditEventOut"];
 export type InterviewStatus = Schemas["InterviewStatus"];
 export type InterviewMode = Schemas["InterviewMode"];
 
-export interface NoticeScope {
+/** Shape of `NoticeOut.body` (stored as JSON, so not described by OpenAPI). */
+export interface NoticeCategory {
   key: string;
   title: string;
-  required: boolean;
-  description: string;
-  collects: string;
-  does_not: string;
+  what: string;
+  purpose: string;
+}
+
+export interface PrivacySection {
+  heading: string;
+  body: string[];
 }
 
 export interface NoticeBody {
+  format: "consolidated";
   title: string;
   summary: string;
-  principles: string[];
-  scopes: NoticeScope[];
+  categories: NoticeCategory[];
+  never: string[];
+  limits: string[];
+  access: string;
+  retention: string;
   rights: string[];
+  alternative: string;
+  privacy_notice: PrivacySection[];
 }
 
 export class ApiError extends Error {

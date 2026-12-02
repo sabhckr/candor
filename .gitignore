@@ -24,3 +24,9 @@ web/tsconfig.tsbuildinfo
 # Playwright
 web/test-results/
 web/playwright-report/
+
+# Vision assets (scripts/fetch-vision-assets.sh)
+web/public/models/
+web/public/mediapipe/
+# Encrypted interview media
+backend/media/

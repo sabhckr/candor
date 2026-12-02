@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   Badge,
@@ -24,6 +24,7 @@ import {
   type NoticeBody,
   type Schemas,
 } from "@/lib/api";
+import { clock } from "@/lib/live/series";
 import { canManageHiring, useStaffSession } from "@/lib/staff-session";
 
 export function InterviewDetailPage() {
@@ -87,10 +88,7 @@ export function InterviewDetailPage() {
       <div className="grid gap-6 lg:grid-cols-[1.35fr_1fr]">
         <div className="space-y-6">
           <Panel title="Interview room">
-            <NotYetBuilt title="Live video, transcript and analytics workspace">
-              WebRTC video, the live interviewer workspace and connection monitoring arrive in
-              Phase 3. This build covers invitation, consent, device checks and accommodations.
-            </NotYetBuilt>
+            <RoomPanel iv={iv} closed={closed} />
           </Panel>
           <ConsentPanel iv={iv} notice={notice} />
           <DevicePanel iv={iv} />
@@ -220,36 +218,53 @@ function AccessPanel({ iv, onChange, disabled }: { iv: InterviewDetail; onChange
 
 // ------------------------------------------------------------------ consent
 
+const CONSENT_SUMMARY: Record<string, { label: string; tone: "ok" | "neutral" | "warn" }> = {
+  granted: { label: "Agreed", tone: "ok" },
+  updated: { label: "Agreed", tone: "ok" },
+  declined: { label: "Asked for an alternative", tone: "warn" },
+  withdrawn: { label: "Withdrawn", tone: "warn" },
+};
+
 function ConsentPanel({ iv, notice }: { iv: InterviewDetail; notice: NoticeBody }) {
   const c = iv.consent;
+  const summary = c && (c.is_current ? CONSENT_SUMMARY[c.action] : { label: "Agreed to an older version", tone: "warn" as const });
+  const inForce = !!c && c.is_current && (c.action === "granted" || c.action === "updated");
   return (
     <Panel
-      title="Consent"
-      aside={c && <span className="text-xs text-muted">Notice v{c.notice_version}</span>}
+      title="Monitoring agreement"
+      aside={c && <span className="text-xs text-muted">v{c.notice_version}</span>}
     >
       {!c ? (
-        <p className="text-sm text-muted">The candidate hasn’t reviewed the monitoring notice yet.</p>
+        <p className="text-sm text-muted">The candidate hasn’t read the monitoring agreement yet. Nothing is monitored.</p>
       ) : (
         <>
-          {iv.mode === "standard" && (
-            <p className="mb-3 rounded-lg bg-sunken px-3 py-2 text-xs text-ink-2">
-              This is a video-only interview. Analytics stay off even where the candidate opted in.
+          <p className="flex flex-wrap items-center gap-2 text-sm">
+            {summary && <Badge tone={summary.tone}>{summary.label}</Badge>}
+            <span className="text-muted tabular">{formatWhen(c.recorded_at)}</span>
+          </p>
+          {inForce ? (
+            <ul className="mt-3 grid gap-x-4 gap-y-1 text-sm text-ink-2 sm:grid-cols-2">
+              {notice.categories.map((cat) => {
+                const off = iv.mode === "standard" && cat.key !== "live_video" && cat.key !== "live_audio";
+                return (
+                  <li key={cat.key} className={off ? "text-muted line-through" : undefined}>
+                    {cat.title}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="mt-2 text-sm text-ink-2">
+              No monitoring will run.{" "}
+              {c.is_current ? "Arrange an alternative with the candidate." : "The candidate must agree to the current version first."}
             </p>
           )}
-          <ul className="divide-y divide-line text-sm">
-            {notice.scopes.map((s) => {
-              const on = c.decisions[s.key] ?? false;
-              return (
-                <li key={s.key} className="flex items-center justify-between gap-3 py-2">
-                  <span>
-                    {s.title}
-                    {s.required && <span className="ml-1.5 text-xs text-muted">required for monitored</span>}
-                  </span>
-                  <Badge tone={on ? "ok" : "neutral"}>{on ? "Allowed" : "Not allowed"}</Badge>
-                </li>
-              );
-            })}
-          </ul>
+          {inForce && iv.mode === "standard" && (
+            <p className="mt-3 rounded-lg bg-sunken px-3 py-2 text-xs text-ink-2">
+              Video-only interview: the live call runs, but no observation, transcript, AI
+              summaries or recording.
+            </p>
+          )}
           <details className="mt-4 text-sm">
             <summary className="cursor-pointer text-muted">History ({iv.consent_history.length})</summary>
             <ol className="mt-2 space-y-1 text-xs text-ink-2">
@@ -422,5 +437,85 @@ function AuditPanel({ events }: { events: AuditEvent[] }) {
         ))}
       </ol>
     </Panel>
+  );
+}
+
+type LiveSessionOut = Schemas["LiveSessionOut"];
+
+const END_TEXT: Record<string, string> = {
+  completed: "Ended by an interviewer",
+  consent_withdrawn: "Ended: the candidate withdrew their agreement",
+  abandoned: "Closed without finishing",
+};
+
+function RoomPanel({ iv, closed }: { iv: InterviewDetail; closed: boolean }) {
+  const router = useRouter();
+  const [rooms, setRooms] = useState<LiveSessionOut[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api<LiveSessionOut[]>(`/api/interviews/${iv.id}/live`).then(setRooms, (e: Error) => setError(e.message));
+  }, [iv.id, iv.status]);
+
+  const open = rooms?.find((r) => r.status === "open");
+  const past = (rooms ?? []).filter((r) => r.status === "ended").reverse();
+  const blocked =
+    iv.mode === "alternative"
+      ? "This interview uses an alternative arrangement, so there’s no monitored room."
+      : !iv.consent || iv.status === "consent_declined"
+        ? "The room can open once the candidate has agreed to the monitoring agreement."
+        : null;
+
+  async function openRoom() {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<LiveSessionOut>(`/api/interviews/${iv.id}/live`, { method: "POST" });
+      router.push(`/dashboard/live/${r.id}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not open the room");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3 text-sm">
+      {open ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-accent-soft px-3 py-2.5">
+          <span className="font-medium text-accent-strong">The room is open</span>
+          <span className="text-ink-2">{open.candidate_joined_at ? "The candidate has joined." : "Waiting for the candidate."}</span>
+          <Link href={`/dashboard/live/${open.id}`} className="ml-auto inline-flex items-center rounded-[10px] bg-accent px-4 py-2 font-medium text-white hover:bg-accent-strong">Join the room</Link>
+        </div>
+      ) : closed ? (
+        <p className="text-muted">This interview is closed.</p>
+      ) : blocked ? (
+        <p className="text-muted">{blocked}</p>
+      ) : (
+        <div className="space-y-2">
+          <p className="text-ink-2">
+            Opening the room lets the candidate join from their waiting room. Nothing on their
+            device switches on until they press Join, and only what their agreement covers.
+          </p>
+          <Button onClick={() => void openRoom()} busy={busy}>Open the interview room</Button>
+        </div>
+      )}
+      <ErrorText>{error}</ErrorText>
+      {past.length > 0 && (
+        <div>
+          <h3 className="eyebrow mb-1.5">Past sessions</h3>
+          <ul className="divide-y divide-line rounded-lg border border-line">
+            {past.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+                <span>{formatWhen(r.started_at)}</span>
+                {r.ended_at && <span className="text-muted tabular-nums">{clock(new Date(r.ended_at).getTime() - new Date(r.started_at).getTime())}</span>}
+                <span className="text-xs text-muted">{END_TEXT[r.end_reason ?? ""] ?? ""}</span>
+                <Link href={`/dashboard/live/${r.id}/replay`} className="ml-auto text-accent hover:underline">Replay and review</Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }

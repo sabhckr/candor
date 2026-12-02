@@ -37,7 +37,7 @@ def test_consent_records_are_append_only(app_client, org_setup, db, stmt):
     hr = Staff(app_client, "hr@acme.example")
     iv = schedule(hr, [])
     url = hr.post(f"/api/interviews/{iv['id']}/invitations").json()["url"]
-    CandidateBrowser(app_client.app, url).consent(live_video=True, live_audio=True)
+    CandidateBrowser(app_client.app, url).consent()
     assert db.scalars(select(ConsentRecord)).all()
     with pytest.raises(DBAPIError, match="append-only"):
         if stmt == "update":
@@ -70,7 +70,15 @@ def test_production_settings_refuse_insecure_defaults(monkeypatch):
         Settings(environment="production")
     with pytest.raises(ValidationError):
         Settings(environment="production", secret_key="x" * 40, cookie_secure=False)
-    Settings(environment="production", secret_key="x" * 40, cookie_secure=True)
+    # Recordings need their own master key in production.
+    with pytest.raises(ValidationError):
+        Settings(environment="production", secret_key="x" * 40, cookie_secure=True)
+    Settings(
+        environment="production",
+        secret_key="x" * 40,
+        cookie_secure=True,
+        recording_key="A" * 43 + "=",
+    )
 
 
 def test_allowed_origins_accepts_comma_separated_env(monkeypatch):
