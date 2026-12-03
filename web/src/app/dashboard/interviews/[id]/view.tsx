@@ -23,8 +23,11 @@ import {
   type Notice,
   type NoticeBody,
   type Schemas,
+  type SetupCheck,
 } from "@/lib/api";
+import { SetupChecksPicker } from "@/components/setup-checks-picker";
 import { clock } from "@/lib/live/series";
+import { orderedChecks, SETUP_CHECK_LABEL } from "@/lib/setup-checks";
 import { canManageHiring, useStaffSession } from "@/lib/staff-session";
 
 export function InterviewDetailPage() {
@@ -90,6 +93,7 @@ export function InterviewDetailPage() {
           <Panel title="Interview room">
             <RoomPanel iv={iv} closed={closed} />
           </Panel>
+          {iv.mode === "monitored" && <SetupChecksPanel key={(iv.setup_checks ?? []).join(",")} iv={iv} hr={hr} closed={closed} onChange={load} />}
           <ConsentPanel iv={iv} notice={notice} />
           <DevicePanel iv={iv} />
           {hr && audit.length > 0 && <AuditPanel events={audit} />}
@@ -244,7 +248,7 @@ function ConsentPanel({ iv, notice }: { iv: InterviewDetail; notice: NoticeBody 
           </p>
           {inForce ? (
             <ul className="mt-3 grid gap-x-4 gap-y-1 text-sm text-ink-2 sm:grid-cols-2">
-              {notice.categories.map((cat) => {
+              {notice.categories.filter((cat) => !cat.setup_check || (iv.setup_checks ?? []).includes(cat.key)).map((cat) => {
                 const off = iv.mode === "standard" && cat.key !== "live_video" && cat.key !== "live_audio";
                 return (
                   <li key={cat.key} className={off ? "text-muted line-through" : undefined}>
@@ -517,5 +521,64 @@ function RoomPanel({ iv, closed }: { iv: InterviewDetail; closed: boolean }) {
         </div>
       )}
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ setup checks
+
+function SetupChecksPanel({ iv, hr, closed, onChange }: { iv: InterviewDetail; hr: boolean; closed: boolean; onChange: () => void }) {
+  const saved = orderedChecks(iv.setup_checks ?? []);
+  const [draft, setDraft] = useState<SetupCheck[]>(saved);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const savedKey = saved.join(",");
+  const changed = draft.join(",") !== savedKey;
+  const agreed = !!iv.consent && iv.consent.is_current && (iv.consent.action === "granted" || iv.consent.action === "updated");
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/interviews/${iv.id}/setup-checks`, { method: "PUT", body: { setup_checks: draft } });
+      onChange();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!hr || closed) {
+    return (
+      <Panel title="Setup checks">
+        <p className="text-sm text-ink-2">
+          {saved.length ? saved.map((k) => SETUP_CHECK_LABEL[k]).join(", ") : "None. Only the standard monitoring runs."}
+        </p>
+      </Panel>
+    );
+  }
+  return (
+    <Panel title="Setup checks" aside={<span className="text-xs text-muted">optional</span>}>
+      <div className="space-y-3 text-sm">
+        <p className="text-muted">
+          Each check you turn on is added to the candidate’s agreement and produces events
+          with durations, never a judgement.
+        </p>
+        <SetupChecksPicker value={draft} onChange={setDraft} disabled={busy} />
+        {changed && agreed && (
+          <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-ink">
+            The candidate has already agreed. Saving asks them to read and agree to the
+            updated agreement before the room can open.
+          </p>
+        )}
+        <ErrorText>{error}</ErrorText>
+        {changed && (
+          <div className="flex gap-2">
+            <Button onClick={() => void save()} busy={busy}>Save setup checks</Button>
+            <Button variant="secondary" disabled={busy} onClick={() => setDraft(saved)}>Undo</Button>
+          </div>
+        )}
+      </div>
+    </Panel>
   );
 }

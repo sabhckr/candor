@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { DevicePanel, EyeCloseups, EyesPanel, GazeCheckPanel, GazeDirectionPanel, SoundDirectionPanel, TurnTakingPanel, VideoOverlay, type Layers } from "@/components/live/advanced";
 import { ApproximateBanner } from "@/components/live/badges";
+import { SetupChecksPanel } from "@/components/live/setup-panel";
 import { ObservationFeed, NoteComposer } from "@/components/live/feed";
 import { AudioPanel, HandsPanel, HeadPosturePanel, TranscriptPanel, VisibilityPanel, type SignalView } from "@/components/live/panels";
 import { Timeline } from "@/components/live/timeline";
@@ -189,6 +190,15 @@ export function LiveRoomPage() {
               )}
             </div>
           </div>
+          {candidate?.screen && (
+            <section className="overflow-hidden rounded-2xl border border-line bg-ink" aria-label="Candidate’s shared screen">
+              <p className="flex items-center justify-between px-3 py-1.5 text-xs text-paper/80">
+                <span>Candidate’s shared screen</span>
+                <span>Live only, not recorded</span>
+              </p>
+              <Video stream={candidate.screen} label="Candidate’s shared screen" className="max-h-[70vh] w-full object-contain" />
+            </section>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             {snap.local && (
               <>
@@ -211,6 +221,7 @@ export function LiveRoomPage() {
           </div>
 
           <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+            <SetupChecksPanel v={{ scopes: snap.scopes, focus: snap.focus, screen: snap.screen, apps: snap.apps, phone: snap.phone, companions: snap.companions, at, live: true }} />
             <VisibilityPanel v={view} />
             <GazeDirectionPanel v={view} events={snap.gaze} buffer={candidate ? overlay : undefined} now={sessionNow} />
             <GazeCheckPanel checks={snap.gazeChecks} />

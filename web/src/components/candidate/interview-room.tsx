@@ -6,10 +6,12 @@ import { Badge, Button, cx, ErrorText } from "@/components/ui";
 import { api, type Portal } from "@/lib/api";
 import { CandidateRoom, type CandidateLive, type Part, type PartState, type RoomSnapshot } from "@/lib/live/candidate-room";
 import { CALIBRATION_TARGETS } from "@/lib/live/ocular";
+import { borrowFullscreen, returnFullscreen } from "@/lib/fullscreen";
 import { GazeCheckOverlay, type GazeCheckControls } from "./gaze-check-overlay";
+import { FullscreenPrompt, SetupChecksCard } from "./setup-checks";
 import { SCOPE_LABEL } from "@/lib/live/protocol";
 
-const ORDER = ["live_video", "live_audio", "transcription", "visual_observation", "audio_observation", "ai_descriptions", "session_recording"];
+const ORDER = ["live_video", "live_audio", "transcription", "visual_observation", "audio_observation", "ai_descriptions", "session_recording", "fullscreen", "screen_share", "app_check", "phone_companion"];
 
 const WHAT: Record<string, string> = {
   live_video: "Your camera, sent live to the interviewers",
@@ -19,6 +21,10 @@ const WHAT: Record<string, string> = {
   audio_observation: "Sound level, speaking time, pauses and response timing, plus sound direction if your microphone has several channels",
   ai_descriptions: "Plain-language summaries of those measurements, written by AI for the interviewers to check",
   session_recording: "A recording of your camera and microphone",
+  fullscreen: "The interview opens in full screen. Leaving full screen, hiding the tab or switching windows is noted with how long it lasted",
+  screen_share: "You share your entire screen with the interviewers, live and not recorded",
+  app_check: "A helper you start reports which apps on the published list are running",
+  phone_companion: "A page on your phone notes when it is left and when the phone moves",
 };
 
 function activeScopes(scopes: Record<string, boolean>) {
@@ -63,7 +69,16 @@ export function JoinCard({ onJoin }: { onJoin: () => void }) {
           </>
         )}
         <div className="flex flex-wrap items-center gap-3">
-          <Button onClick={onJoin} disabled={!live}>Join interview</Button>
+          <Button
+            onClick={() => {
+              // Full screen needs this click; the room itself starts right after.
+              if (live?.scopes.fullscreen) void document.documentElement.requestFullscreen?.().catch(() => undefined);
+              onJoin();
+            }}
+            disabled={!live}
+          >
+            Join interview
+          </Button>
           <Link href="/join/privacy" className="text-sm text-accent underline">Your agreement and privacy</Link>
         </div>
       </div>
@@ -128,7 +143,7 @@ function CalibrationOverlay({ room, onClose }: { room: CalibrationControls; onCl
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
-      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+      returnFullscreen();
     };
   }, [room]);
 
@@ -147,7 +162,7 @@ function CalibrationOverlay({ room, onClose }: { room: CalibrationControls; onCl
 
   function begin() {
     room.start();
-    void document.documentElement.requestFullscreen?.().catch(() => undefined);
+    borrowFullscreen();
     setStep(0);
   }
 
@@ -217,6 +232,14 @@ export function InterviewRoom({ portal, onDone }: { portal: Portal; onDone: () =
     [],
   );
   const [snap, setSnap] = useState<RoomSnapshot | null>(null);
+  const setupControls = useMemo(
+    () => ({
+      enterFullscreen: () => roomRef.current?.enterFullscreen(),
+      shareScreen: () => void roomRef.current?.shareScreen(),
+      stopScreen: () => roomRef.current?.stopScreen(),
+    }),
+    [],
+  );
   const [attempt, setAttempt] = useState(0);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
@@ -310,6 +333,10 @@ export function InterviewRoom({ portal, onDone }: { portal: Portal; onDone: () =
         </Link>
       </div>
 
+      {snap?.status === "live" && snap.scopes.fullscreen && snap.setup.fullscreen === false && (
+        <FullscreenPrompt onReturn={() => roomRef.current?.enterFullscreen()} />
+      )}
+
       <div className="relative overflow-hidden rounded-2xl bg-ink">
         <div className="aspect-video w-full">
           {remote && remote.stream.getTracks().length > 0 ? (
@@ -366,6 +393,8 @@ export function InterviewRoom({ portal, onDone }: { portal: Portal; onDone: () =
           )}
         </span>
       </div>
+
+      {snap && <SetupChecksCard snap={snap} room={setupControls} />}
 
       {snap && Object.keys(snap.parts).length > 0 && (
         <section aria-labelledby="running" className="card p-4">

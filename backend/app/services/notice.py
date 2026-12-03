@@ -10,6 +10,12 @@ that this build actually performs; new categories require a new version and re-a
 2026-12.3 describes the eye measurements (eyelid opening, blinks, iris position, gaze
 estimate, optional calibration), the live landmark overlay, sound direction from
 multichannel microphones and turn-taking timing.
+
+2026-12.4 adds four optional setup checks (full-screen window, screen sharing, app check,
+phone companion). The hiring team chooses them per interview; the candidate sees and agrees
+to the base categories plus exactly the checks enabled for their interview. Enabling a check
+after the candidate agreed means the agreement no longer covers the interview until they
+agree again.
 """
 
 from __future__ import annotations
@@ -19,12 +25,14 @@ import json
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import MonitoringNotice
 from app.schemas import NoticeOut
+from app.services.app_list import APP_LIST_VERSION, agreement_summary
 
-CURRENT_VERSION = "2026-12.3"
+CURRENT_VERSION = "2026-12.4"
 
 NOTICE_BODY: dict[str, Any] = {
     "format": "consolidated",
@@ -96,7 +104,54 @@ NOTICE_BODY: dict[str, Any] = {
             "what": "An encrypted recording of the interview video and audio.",
             "purpose": "So interviewers can replay the interview alongside the timeline.",
         },
+        {
+            "key": "fullscreen",
+            "setup_check": True,
+            "title": "Full-screen interview window",
+            "what": "The interview runs in full screen. Your browser notes when the interview "
+            "leaves full screen, when its tab is hidden (for example when you switch tabs or "
+            "apps) and when its window loses focus, with the time each lasted. Nothing about "
+            "what you switched to is seen or sent.",
+            "purpose": "So interviewers know when the interview window was not in front. "
+            "You are shown a button to return to full screen; nothing else happens.",
+        },
+        {
+            "key": "screen_share",
+            "setup_check": True,
+            "title": "Screen sharing",
+            "what": "You share your entire screen with your interviewers, live, for the "
+            "interview. It is not recorded. Candor notes when sharing starts and stops, "
+            "whether a whole screen or only a window was shared, and whether your computer "
+            "reports more than one display.",
+            "purpose": "So interviewers can see your screen, as they could if you sat in "
+            "their office.",
+        },
+        {
+            "key": "app_check",
+            "setup_check": True,
+            "title": "App check",
+            "what": "A small Candor helper you run on your computer for the interview compares "
+            "the names of running programs with a published list (below) and sends only which "
+            "listed apps are running, when they start and when they close. It never sends the "
+            "full list of your programs, your files, your screen or your keystrokes. You start "
+            "it yourself with a pairing code and can close it at any time; interviewers see "
+            "that it stopped.",
+            "purpose": "So interviewers know whether apps that can control, stream or replace "
+            "what the interview sees were running. A running app is a fact about a program "
+            "name, not about how it was used.",
+        },
+        {
+            "key": "phone_companion",
+            "setup_check": True,
+            "title": "Phone companion",
+            "what": "You open a Candor page on your phone and leave it open on the desk. The "
+            "page notes when it is left (another app opened or the screen locked), when the "
+            "phone is moved, and when it stops responding. It does not use the phone's "
+            "camera, microphone, location, contacts or other apps.",
+            "purpose": "So interviewers know whether the phone stayed on the companion page.",
+        },
     ],
+    "app_check_list": {"version": APP_LIST_VERSION, "groups": agreement_summary()},
     "never": [
         "We never use your face, gaze, body language, voice or hand movement to judge "
         "honesty, deception, intelligence, confidence, nervousness, personality or "
@@ -105,7 +160,12 @@ NOTICE_BODY: dict[str, Any] = {
         "told that these measurements are approximate and can be wrong.",
         "Nothing starts until you agree and press Join in the interview room. Your camera "
         "and microphone stop when you leave, and your browser always shows when they are on.",
-        "We do not look at your other tabs, applications, files, devices or network.",
+        "Unless your interview lists a setup check that says otherwise, we do not look at "
+        "your other tabs, applications, screen, devices or network. Even with setup checks, "
+        "we never read your files, keystrokes, messages or browsing history.",
+        "Leaving full screen, a hidden tab, a listed app or a moved phone is shown to "
+        "interviewers as what happened and for how long, with ordinary reasons it can happen. "
+        "It is never turned into a judgement about you.",
         "Eye, blink, pupil, gaze and sound-direction measurements are never used to judge "
         "stress, attention, tiredness or whether anyone helped you. They are shown to "
         "interviewers as numbers with their uncertainty, and nothing is concluded from them.",
@@ -234,8 +294,19 @@ NOTICE_BODY: dict[str, Any] = {
 }
 
 SCOPE_KEYS: tuple[str, ...] = tuple(c["key"] for c in NOTICE_BODY["categories"])
-# Consolidated agreement: a monitored interview needs every category.
-REQUIRED_SCOPES: tuple[str, ...] = SCOPE_KEYS
+# Optional checks the hiring team enables per interview.
+SETUP_CHECKS: tuple[str, ...] = tuple(
+    c["key"] for c in NOTICE_BODY["categories"] if c.get("setup_check")
+)
+# Consolidated agreement: every base category, always.
+BASE_SCOPES: tuple[str, ...] = tuple(k for k in SCOPE_KEYS if k not in SETUP_CHECKS)
+
+
+def required_scopes_for(setup_checks: list[str] | None) -> tuple[str, ...]:
+    """What a candidate must agree to for an interview: the base categories plus exactly the
+    setup checks enabled for it, in notice order."""
+    enabled = set(setup_checks or ())
+    return BASE_SCOPES + tuple(k for k in SETUP_CHECKS if k in enabled)
 
 
 def notice_sha256(body: dict[str, Any]) -> str:
@@ -259,19 +330,38 @@ def ensure_current_notice(db: Session) -> MonitoringNotice:
         return existing
     notice = MonitoringNotice(version=CURRENT_VERSION, body=NOTICE_BODY, sha256=CURRENT_SHA256)
     db.add(notice)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Another request created this version at the same moment (the first requests after
+        # a version bump often arrive together). This runs before any other write in the
+        # request, so rolling back loses nothing; use the row the other request stored.
+        db.rollback()
+        stored = db.scalar(
+            select(MonitoringNotice).where(MonitoringNotice.version == CURRENT_VERSION)
+        )
+        if stored is None:
+            raise
+        return stored
     return notice
 
 
 def notice_out(
-    db: Session, *, org_name: str | None = None, retention_days: int | None = None
+    db: Session,
+    *,
+    org_name: str | None = None,
+    retention_days: int | None = None,
+    setup_checks: list[str] | None = None,
 ) -> NoticeOut:
+    """The notice, with the categories this interview needs. Without an interview (the public
+    privacy notice), every setup check is listed as possible."""
     n = ensure_current_notice(db)
+    required = required_scopes_for(setup_checks)
     return NoticeOut(
         version=n.version,
         sha256=n.sha256,
         body=n.body,
-        required_scopes=list(REQUIRED_SCOPES),
+        required_scopes=list(required),
         org_name=org_name,
         retention_days=retention_days,
     )

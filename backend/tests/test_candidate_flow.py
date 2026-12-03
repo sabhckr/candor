@@ -14,7 +14,7 @@ from app.models import ConsentRecord, Interview, Invitation, MonitoringNotice
 from app.models.enums import ConsentAction, InterviewMode
 from app.realtime.bus import bus, notify_consent_changed
 from app.services.interviews import refresh_status, scope_allowed
-from app.services.notice import CURRENT_SHA256, SCOPE_KEYS
+from app.services.notice import BASE_SCOPES, CURRENT_SHA256, SCOPE_KEYS
 from tests.conftest import ORIGIN, Staff, schedule
 
 GOOD_CHECK: dict[str, Any] = {
@@ -112,7 +112,7 @@ def test_notice_is_one_agreement_covering_every_category(app_client, invited):
     assert body["format"] == "consolidated"
     keys = [c["key"] for c in body["categories"]]
     assert tuple(keys) == SCOPE_KEYS
-    assert n["required_scopes"] == list(SCOPE_KEYS)
+    assert n["required_scopes"] == list(BASE_SCOPES)
     # Every category says what is collected and why.
     assert all(c["what"] and c["purpose"] for c in body["categories"])
     for section in ("access", "retention", "rights", "alternative", "never", "privacy_notice"):
@@ -136,7 +136,7 @@ def test_full_happy_path_reaches_ready(app_client, invited):
     assert r.status_code == 201
     rec = r.json()
     assert rec["action"] == "granted"
-    assert rec["decisions"] == dict.fromkeys(SCOPE_KEYS, True)
+    assert rec["decisions"] == {k: k in BASE_SCOPES for k in SCOPE_KEYS}
     assert status_of(invited["hr"], invited["interview"]["id"]) == "invited"
 
     r = cand.post("/api/candidate/device-check", GOOD_CHECK)
@@ -285,7 +285,7 @@ def test_scope_gate_follows_mode_and_agreement(app_client, invited, db):
     cand = CandidateBrowser(app_client.app, invited["url"])
     cand.consent()
     db.expire_all()
-    assert all(scope_allowed(db, iv, k) for k in SCOPE_KEYS)
+    assert all(scope_allowed(db, iv, k) for k in BASE_SCOPES)
     iv.mode = InterviewMode.STANDARD
     assert scope_allowed(db, iv, "live_audio")
     assert not scope_allowed(db, iv, "visual_observation")
@@ -338,3 +338,29 @@ def test_candidate_cookie_cannot_reach_staff_api(app_client, invited):
     cand = CandidateBrowser(app_client.app, invited["url"])
     assert cand.get("/api/interviews").status_code == 401
     assert cand.get("/api/auth/me").status_code == 401
+
+
+def test_two_requests_creating_the_new_notice_at_once(db):
+    """The first requests after a version bump often arrive together; the one that loses the
+    insert race uses the row the other stored instead of failing."""
+    from app.core.db import get_db
+    from app.services import notice as notice_mod
+
+    for n in db.scalars(select(MonitoringNotice)):
+        db.delete(n)
+    db.commit()
+    gen = get_db()
+    other = next(gen)
+    winner = notice_mod.ensure_current_notice(other)  # the other request got there first
+    other.close()
+
+    real = db.scalar
+    calls = {"n": 0}
+
+    def miss_once(stmt: Any, *a: Any, **k: Any) -> Any:
+        calls["n"] += 1
+        return None if calls["n"] == 1 else real(stmt, *a, **k)
+
+    db.scalar = miss_once  # type: ignore[method-assign]
+    got = notice_mod.ensure_current_notice(db)
+    assert got.id == winner.id and got.sha256 == CURRENT_SHA256

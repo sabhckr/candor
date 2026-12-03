@@ -120,6 +120,10 @@ class CandidateOut(ORM):
 # ------------------------------------------------------------------ interviews
 
 
+# Optional checks the hiring team can enable per interview (keys in the monitoring notice).
+SetupCheck = Literal["fullscreen", "screen_share", "app_check", "phone_companion"]
+
+
 class InterviewIn(BaseModel):
     job_id: uuid.UUID
     candidate_id: uuid.UUID
@@ -127,6 +131,14 @@ class InterviewIn(BaseModel):
     duration_minutes: int = Field(default=45, ge=10, le=240)
     mode: InterviewMode = InterviewMode.MONITORED
     interviewer_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
+    setup_checks: list[SetupCheck] = Field(default_factory=list, max_length=4)
+
+
+class SetupChecksIn(BaseModel):
+    """Change which optional setup checks an interview uses. If the candidate already agreed,
+    enabling a new check means they must agree again before it (or anything else) runs."""
+
+    setup_checks: list[SetupCheck] = Field(max_length=4)
 
 
 class PersonOut(ORM):
@@ -143,6 +155,7 @@ class InterviewSummaryOut(ORM):
     job: PersonlessJob
     candidate: CandidateOut
     interviewers: list[PersonOut]
+    setup_checks: list[str] = Field(default_factory=list)
     consent: ConsentStateOut | None = None
     open_requests: int = 0
 
@@ -320,6 +333,7 @@ class CandidatePortalOut(BaseModel):
     mode: InterviewMode
     status: InterviewStatus
     interviewer_names: list[str]
+    setup_checks: list[str] = Field(default_factory=list)
     consent: ConsentStateOut | None
     latest_device_check: DeviceCheckOut | None
     accommodations: list[AccommodationOut]

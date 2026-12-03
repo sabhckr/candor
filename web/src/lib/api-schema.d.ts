@@ -185,6 +185,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/interviews/{interview_id}/setup-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Setup Checks
+         * @description Choose the optional setup checks. Not while the room is open: the candidate would be
+         *     measured under terms they have not seen. Adding a check means the existing agreement no
+         *     longer covers the interview, so the candidate is asked to agree again.
+         */
+        put: operations["set_setup_checks_api_interviews__interview_id__setup_checks_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/interviews/{interview_id}": {
         parameters: {
             query?: never;
@@ -517,6 +539,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/live/{session_id}/companions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Staff Companions
+         * @description Current state of the candidate's paired devices (app check, phone companion).
+         */
+        get: operations["staff_companions_api_live__session_id__companions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/live/{session_id}/replay": {
         parameters: {
             query?: never;
@@ -688,6 +730,137 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/candidate/live/app-check/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start App Pairing
+         * @description A fresh pairing code for the helper. Any earlier helper for this room is unpaired.
+         */
+        post: operations["start_app_pairing_api_candidate_live_app_check_pair_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/live/phone/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Phone Link
+         * @description A fresh companion link for the phone. Any earlier phone for this room is unpaired.
+         */
+        post: operations["start_phone_link_api_candidate_live_phone_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/live/companions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Candidate Companions
+         * @description Exactly what the paired devices are reporting, so the candidate sees what staff see.
+         */
+        get: operations["candidate_companions_api_candidate_live_companions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companion/app-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * App List
+         * @description The published list the helper compares running program names against.
+         */
+        get: operations["app_list_api_companion_app_list_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companion/app-check/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Helper Pair */
+        post: operations["helper_pair_api_companion_app_check_pair_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companion/app-check/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Helper Report */
+        post: operations["helper_report_api_companion_app_check_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companion/phone/event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Phone Event */
+        post: operations["phone_event_api_companion_phone_event_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -777,6 +950,34 @@ export interface components {
              */
             note: string;
             new_mode?: components["schemas"]["InterviewMode"] | null;
+        };
+        /** AppListOut */
+        AppListOut: {
+            /** Version */
+            version: string;
+            /** Apps */
+            apps: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** AppMatchOut */
+        AppMatchOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Category */
+            category: string;
+        };
+        /** AppPairOut */
+        AppPairOut: {
+            /** Code */
+            code: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
         };
         /** AuditEventOut */
         AuditEventOut: {
@@ -904,6 +1105,8 @@ export interface components {
             status: components["schemas"]["InterviewStatus"];
             /** Interviewer Names */
             interviewer_names: string[];
+            /** Setup Checks */
+            setup_checks?: string[];
             consent: components["schemas"]["ConsentStateOut"] | null;
             latest_device_check: components["schemas"]["DeviceCheckOut"] | null;
             /** Accommodations */
@@ -997,6 +1200,26 @@ export interface components {
             quick_tag?: boolean | null;
             /** Sort Order */
             sort_order?: number | null;
+        };
+        /** CompanionStatusOut */
+        CompanionStatusOut: {
+            /** Paired */
+            paired: boolean;
+            /** Connected */
+            connected: boolean;
+            /** Seconds Since Report */
+            seconds_since_report: number | null;
+            /** Platform */
+            platform?: string | null;
+            /** Running */
+            running?: components["schemas"]["AppMatchOut"][];
+            /** Visible */
+            visible?: boolean | null;
+        };
+        /** CompanionsOut */
+        CompanionsOut: {
+            app_check: components["schemas"]["CompanionStatusOut"] | null;
+            phone: components["schemas"]["CompanionStatusOut"] | null;
         };
         /** CompetencyIn */
         CompetencyIn: {
@@ -1165,6 +1388,41 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** HelperPairIn */
+        HelperPairIn: {
+            /** Code */
+            code: string;
+            /**
+             * Os
+             * @enum {string}
+             */
+            os: "macOS" | "Windows" | "Linux" | "other";
+            /** Helper Version */
+            helper_version: string;
+        };
+        /** HelperPairOut */
+        HelperPairOut: {
+            /** Token */
+            token: string;
+            /** Report Every S */
+            report_every_s: number;
+            /** App List Version */
+            app_list_version: string;
+            /** Org Name */
+            org_name: string;
+        };
+        /** HelperReportIn */
+        HelperReportIn: {
+            /** Token */
+            token: string;
+            /** Running */
+            running: string[];
+            /**
+             * Final
+             * @default false
+             */
+            final: boolean;
+        };
         /** HumanObservationIn */
         HumanObservationIn: {
             /** T Ms */
@@ -1199,6 +1457,8 @@ export interface components {
             candidate: components["schemas"]["CandidateOut"];
             /** Interviewers */
             interviewers: components["schemas"]["PersonOut"][];
+            /** Setup Checks */
+            setup_checks?: string[];
             consent?: components["schemas"]["ConsentStateOut"] | null;
             /**
              * Open Requests
@@ -1242,6 +1502,8 @@ export interface components {
             mode: components["schemas"]["InterviewMode"];
             /** Interviewer Ids */
             interviewer_ids?: string[];
+            /** Setup Checks */
+            setup_checks?: ("fullscreen" | "screen_share" | "app_check" | "phone_companion")[];
         };
         /**
          * InterviewMode
@@ -1273,6 +1535,8 @@ export interface components {
             candidate: components["schemas"]["CandidateOut"];
             /** Interviewers */
             interviewers: components["schemas"]["PersonOut"][];
+            /** Setup Checks */
+            setup_checks?: string[];
             consent?: components["schemas"]["ConsentStateOut"] | null;
             /**
              * Open Requests
@@ -1504,6 +1768,35 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** PhoneEventIn */
+        PhoneEventIn: {
+            /** Token */
+            token: string;
+            /**
+             * Event
+             * @enum {string}
+             */
+            event: "open" | "heartbeat" | "hidden" | "visible" | "moved";
+            /** Motion */
+            motion?: number | null;
+        };
+        /** PhoneEventOut */
+        PhoneEventOut: {
+            /** Org Name */
+            org_name: string;
+            /** Heartbeat Every S */
+            heartbeat_every_s: number;
+        };
+        /** PhoneLinkOut */
+        PhoneLinkOut: {
+            /** Path */
+            path: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
         /** PrivacyOut */
         PrivacyOut: {
             notice: components["schemas"]["NoticeOut"];
@@ -1611,10 +1904,19 @@ export interface components {
             categories: components["schemas"]["CategoryOut"][];
         };
         /**
+         * SetupChecksIn
+         * @description Change which optional setup checks an interview uses. If the candidate already agreed,
+         *     enabling a new check means they must agree again before it (or anything else) runs.
+         */
+        SetupChecksIn: {
+            /** Setup Checks */
+            setup_checks: ("fullscreen" | "screen_share" | "app_check" | "phone_companion")[];
+        };
+        /**
          * SignalKind
          * @enum {string}
          */
-        SignalKind: "visual" | "audio" | "tracking" | "device" | "turn" | "gaze" | "gaze_check";
+        SignalKind: "visual" | "audio" | "tracking" | "device" | "turn" | "gaze" | "gaze_check" | "focus" | "screen" | "apps" | "phone";
         /** SignalOut */
         SignalOut: {
             kind: components["schemas"]["SignalKind"];
@@ -2031,6 +2333,41 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_setup_checks_api_interviews__interview_id__setup_checks_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                interview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupChecksIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2610,6 +2947,37 @@ export interface operations {
             };
         };
     };
+    staff_companions_api_live__session_id__companions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanionsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     replay_api_live__session_id__replay_get: {
         parameters: {
             query?: never;
@@ -2931,6 +3299,183 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_app_pairing_api_candidate_live_app_check_pair_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppPairOut"];
+                };
+            };
+        };
+    };
+    start_phone_link_api_candidate_live_phone_link_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneLinkOut"];
+                };
+            };
+        };
+    };
+    candidate_companions_api_candidate_live_companions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanionsOut"];
+                };
+            };
+        };
+    };
+    app_list_api_companion_app_list_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppListOut"];
+                };
+            };
+        };
+    };
+    helper_pair_api_companion_app_check_pair_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HelperPairIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelperPairOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    helper_report_api_companion_app_check_report_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HelperReportIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    phone_event_api_companion_phone_event_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhoneEventIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneEventOut"];
                 };
             };
             /** @description Validation Error */

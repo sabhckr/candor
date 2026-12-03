@@ -32,3 +32,19 @@ jobs:
         with: { node-version: "22", cache: npm, cache-dependency-path: web/package-lock.json }
       - run: npm ci
       - run: npm run typecheck && npm run lint && npm run build
+
+  app-check-helper:
+    # The helper runs on candidates' own computers: check it lists programs on each system
+    # with the oldest supported Python and nothing but the standard library.
+    strategy:
+      matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { working-directory: companion/app-check } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.9" }
+      - run: python candor_app_check.py --version
+      - run: python -c "import candor_app_check as m; n = m.running_program_names(m.os_name()); assert n, 'no programs listed'; print(m.os_name(), len(n), 'programs')"
+      - if: matrix.os == 'ubuntu-latest'
+        run: pip install ruff && ruff check . && ruff format --check .

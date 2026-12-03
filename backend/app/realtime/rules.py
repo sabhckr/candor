@@ -13,6 +13,10 @@ Nothing here scores or labels the candidate. All wording is checked by
 Eye (blink, iris, pupil-centre), sound-direction and turn-timing measurements are shown to
 interviewers as numbers only. No rule here turns them into observations about the person:
 the only eye rule reports when eye measurement itself was unavailable.
+
+Setup checks (full screen, screen sharing, app check, phone companion) are reported as what
+happened and for how long, with the ordinary reasons it happens. They are never combined
+into a score, and nothing is concluded from them about the person.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.models.enums import Provenance, SignalKind
+from app.services.app_list import APPS_BY_ID, CATEGORY_CONTEXT, CATEGORY_LABELS
 
 # Thresholds (seconds of consecutive one-second samples unless noted).
 FACE_OUT_S = 5
@@ -39,6 +44,8 @@ SLOW_FPS = 5.0
 SLOW_FPS_S = 10
 EYES_LOST_S = 10
 MAX_EPISODE_S = 120  # long episodes are reported in pieces so the live feed stays current
+FOCUS_MIN_MS = 1_000  # shorter full-screen / tab / focus changes are not reported
+PHONE_MOVE_COOLDOWN_MS = 30_000
 
 RECURRING_WINDOW_MS = 120_000
 RECURRING_GLANCES = 6
@@ -122,6 +129,13 @@ class RulesEngine:
         self.face_out_episodes: deque[int] = deque()
         self.last_recurring: dict[str, int] = {}
         self.prev_region = "center"
+        # Setup checks: when each away-state began (session ms), None when not away.
+        self.away: dict[str, int | None] = {"fullscreen": None, "hidden": None, "blur": None}
+        self.screen_surface: str | None = None
+        self.displays_noted = False
+        self.apps_running: dict[str, int] = {}  # app id -> first seen (session ms)
+        self.phone_hidden: int | None = None
+        self.phone_moved_at: int | None = None
 
     # ------------------------------------------------------------------ entry point
 
@@ -135,6 +149,14 @@ class RulesEngine:
         if kind in (SignalKind.TURN, SignalKind.GAZE, SignalKind.GAZE_CHECK):
             # Shown on the timeline as measured; nothing is ever concluded from them.
             return []
+        if kind == SignalKind.FOCUS:
+            return self._focus(t_ms, data)
+        if kind == SignalKind.SCREEN:
+            return self._screen(t_ms, data)
+        if kind == SignalKind.APPS:
+            return self._apps(t_ms, data)
+        if kind == SignalKind.PHONE:
+            return self._phone(t_ms, data)
         return self._tracking(t_ms, data)
 
     # ------------------------------------------------------------------ helpers
@@ -198,6 +220,280 @@ class RulesEngine:
             return False
         self.last_recurring[key] = t_ms
         return True
+
+    # ------------------------------------------------------------------ setup checks
+
+    @staticmethod
+    def _setup(
+        t_ms: int, end_ms: int | None, title: str, detail: str, rule: str, **evidence: Any
+    ) -> Draft:
+        return Draft(
+            t_ms=t_ms,
+            end_ms=end_ms,
+            category_key="setup",
+            provenance=Provenance.DETECTED,
+            title=title,
+            detail=detail,
+            confidence=None,
+            evidence={"rule": rule, **evidence},
+            source=f"rule:{rule}",
+        )
+
+    _AWAY = {
+        "fullscreen": (
+            "Left full screen for {d}",
+            "The interview window was not in full screen. Ordinary reasons include pressing "
+            "Esc, a system dialog or a notification. What was on screen is not known.",
+        ),
+        "hidden": (
+            "Interview tab hidden for {d}",
+            "The browser reported the interview tab as hidden: another tab or app was in "
+            "front, or the screen locked. What was in front is not known.",
+        ),
+        "blur": (
+            "Interview window not in focus for {d}",
+            "The interview was visible but another window had focus, for example on a "
+            "second display, a notification or a system dialog. Which window is not known.",
+        ),
+    }
+
+    def _focus(self, t: int, d: dict[str, Any]) -> list[Draft]:
+        now_away = {
+            "fullscreen": d["fullscreen"] is False,
+            "hidden": not d["visible"],
+            # Focus loss only counts while the tab is shown; hidden already covers the rest.
+            "blur": bool(d["visible"]) and not d["focused"],
+        }
+        out: list[Draft] = []
+        for key, away in now_away.items():
+            since = self.away[key]
+            if away and since is None:
+                self.away[key] = t
+            elif since is not None and (not away or t - since >= MAX_EPISODE_S * 1000):
+                if t - since >= FOCUS_MIN_MS:
+                    title, detail = self._AWAY[key]
+                    out.append(
+                        self._setup(
+                            since,
+                            t,
+                            title.format(d=_secs(round((t - since) / 1000))),
+                            detail,
+                            f"focus_{key}",
+                            seconds=round((t - since) / 1000, 1),
+                            ongoing=away,
+                        )
+                    )
+                self.away[key] = t if away else None
+        return out
+
+    def _screen(self, t: int, d: dict[str, Any]) -> list[Draft]:
+        state, surface = d["state"], d.get("surface")
+        out: list[Draft] = []
+        if state == "sharing":
+            if surface != self.screen_surface:
+                whole = surface == "monitor"
+                out.append(
+                    self._setup(
+                        t,
+                        None,
+                        "Screen sharing started: entire screen"
+                        if whole
+                        else "Screen sharing started: a single window or tab, not the "
+                        "entire screen",
+                        "Interviewers see the shared screen live; it is not recorded."
+                        if whole
+                        else "The candidate picked a window or tab in the browser's share "
+                        "dialog. Other windows and displays are not shared. Ask them to share "
+                        "the entire screen if the interview needs it.",
+                        "screen_started",
+                        surface=surface,
+                    )
+                )
+            self.screen_surface = surface
+        elif state == "stopped" and self.screen_surface is not None:
+            self.screen_surface = None
+            out.append(
+                self._setup(
+                    t,
+                    None,
+                    "Screen sharing stopped",
+                    "Stopped from the browser's sharing bar or the operating system, or the "
+                    "shared window was closed.",
+                    "screen_stopped",
+                )
+            )
+        elif state == "declined":
+            out.append(
+                self._setup(
+                    t,
+                    None,
+                    "Screen sharing not started: permission declined",
+                    "The browser's share dialog was cancelled or permission was refused. "
+                    "Some systems need a privacy setting changed before sharing works.",
+                    "screen_declined",
+                )
+            )
+        elif state == "unsupported":
+            out.append(
+                self._setup(
+                    t,
+                    None,
+                    "Screen sharing is not available in this browser",
+                    "Mobile browsers and some others can't share a screen.",
+                    "screen_unsupported",
+                )
+            )
+        if d.get("displays") == "several" and not self.displays_noted:
+            self.displays_noted = True
+            out.append(
+                self._setup(
+                    t,
+                    None,
+                    "More than one display is connected",
+                    "The computer reports an extended desktop. Many people work with a laptop "
+                    "and a monitor, or have a TV or tablet connected. Only the shared screen "
+                    "is visible to interviewers.",
+                    "displays_several",
+                )
+            )
+        return out
+
+    @staticmethod
+    def _app_words(app_id: str) -> tuple[str, str, str]:
+        app = APPS_BY_ID[app_id]
+        return app["name"], CATEGORY_LABELS[app["category"]], CATEGORY_CONTEXT[app["category"]]
+
+    def _apps(self, t: int, d: dict[str, Any]) -> list[Draft]:
+        out: list[Draft] = []
+        state = d["state"]
+        if state == "connected":
+            out.append(
+                self._setup(
+                    t,
+                    None,
+                    f"App check connected ({d.get('os') or 'unknown system'})",
+                    "The candidate started the Candor helper. It reports only apps on the "
+                    "published list.",
+                    "apps_connected",
+                    os=d.get("os"),
+                )
+            )
+        for app_id in d.get("started", []):
+            if app_id not in APPS_BY_ID or app_id in self.apps_running:
+                continue
+            self.apps_running[app_id] = t
+            name, label, context = self._app_words(app_id)
+            out.append(
+                self._setup(
+                    t,
+                    None,
+                    f"Listed app running: {name} ({label.lower()})",
+                    f"{context} Matched by program name only: a different program with the "
+                    "same name, or a renamed copy, can't be told apart.",
+                    "app_running",
+                    app=app_id,
+                )
+            )
+        for app_id in d.get("closed", []):
+            start = self.apps_running.pop(app_id, None)
+            if start is None or app_id not in APPS_BY_ID:
+                continue
+            name, label, _ = self._app_words(app_id)
+            out.append(
+                self._setup(
+                    start,
+                    t,
+                    f"Listed app closed: {name} (ran {_secs(round((t - start) / 1000))} "
+                    "during the interview)",
+                    "Reported by the app check helper.",
+                    "app_closed",
+                    app=app_id,
+                )
+            )
+        if state in ("stopped", "lost"):
+            self.apps_running.clear()
+            out.append(
+                self._setup(
+                    t,
+                    None,
+                    "App check stopped by the candidate"
+                    if state == "stopped"
+                    else f"App check stopped reporting ({_secs(d.get('silent_s') or 0)} "
+                    "without a report)",
+                    "The helper was closed. Apps are not checked until it is started again."
+                    if state == "stopped"
+                    else "The helper was closed, the computer slept or the connection dropped. "
+                    "Apps are not checked until it reports again.",
+                    f"apps_{state}",
+                )
+            )
+        return out
+
+    def _phone(self, t: int, d: dict[str, Any]) -> list[Draft]:
+        state = d["state"]
+        out: list[Draft] = []
+        if state == "connected":
+            out.append(
+                self._setup(
+                    t,
+                    None,
+                    "Phone companion connected",
+                    "The candidate opened the companion page on their phone.",
+                    "phone_connected",
+                )
+            )
+        elif state == "hidden":
+            if self.phone_hidden is None:
+                self.phone_hidden = t
+        elif state == "visible" and self.phone_hidden is not None:
+            since, self.phone_hidden = self.phone_hidden, None
+            if t - since >= FOCUS_MIN_MS:
+                out.append(
+                    self._setup(
+                        since,
+                        t,
+                        f"Phone companion page left for {_secs(round((t - since) / 1000))}",
+                        "Another app was opened on the phone, or its screen locked or turned "
+                        "off. Which of these is not known.",
+                        "phone_hidden",
+                        seconds=round((t - since) / 1000, 1),
+                    )
+                )
+        elif state == "moved":
+            last = self.phone_moved_at
+            if last is None or t - last >= PHONE_MOVE_COOLDOWN_MS:
+                self.phone_moved_at = t
+                peak = d.get("motion")
+                out.append(
+                    self._setup(
+                        t,
+                        None,
+                        "Phone moved",
+                        "The phone's motion sensor registered movement"
+                        + (f" (peak {peak:.1f} m/s²)" if peak is not None else "")
+                        + ". Picking it up, bumping the desk or moving it aside all register.",
+                        "phone_moved",
+                        motion=peak,
+                    )
+                )
+        elif state in ("lost", "closed"):
+            self.phone_hidden = None
+            out.append(
+                self._setup(
+                    t,
+                    None,
+                    "Phone companion closed"
+                    if state == "closed"
+                    else f"Phone companion stopped responding ({_secs(d.get('silent_s') or 0)} "
+                    "without a report)",
+                    "The page was closed on the phone."
+                    if state == "closed"
+                    else "The phone may have locked for a long time, run out of battery, lost "
+                    "its connection or closed the page.",
+                    f"phone_{state}",
+                )
+            )
+        return out
 
     # ------------------------------------------------------------------ visual
 

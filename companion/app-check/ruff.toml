@@ -1,0 +1,7 @@
+# The helper runs on candidates' computers, so it supports Python 3.9+ and stays stdlib-only.
+target-version = "py39"
+line-length = 100
+
+[lint]
+select = ["E", "F", "I", "UP", "B", "S", "SIM"]
+ignore = ["S603", "S607"]  # fixed commands (ps, tasklist), no shell

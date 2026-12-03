@@ -160,6 +160,8 @@ class Interview(Base):
     )
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = _created()
+    # Optional setup checks the hiring team enabled (notice keys, e.g. "screen_share").
+    setup_checks: Mapped[list[str]] = mapped_column(JSON, default=list)
 
     org: Mapped[Organization] = relationship()
     job: Mapped[Job] = relationship()
@@ -320,6 +322,31 @@ class LiveSession(Base):
     end_reason: Mapped[EndReason | None] = mapped_column(enum_column(EndReason), nullable=True)
 
     interview: Mapped[Interview] = relationship()
+
+
+class CompanionDevice(Base):
+    """A device the candidate paired for a setup check: the desktop app-check helper or the
+    phone companion page. Its credential is a random token stored only as a digest."""
+
+    __tablename__ = "companion_devices"
+
+    id: Mapped[uuid.UUID] = _pk()
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("live_sessions.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(20))  # "app_check" | "phone"
+    # Desktop helper: a short pairing code the candidate types into the helper (digest).
+    code_digest: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    code_expires_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    token_digest: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    paired_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # What the device said about itself: {"os": "macOS", "helper": "1.0"} or a phone's UA.
+    info: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # Last reported state, to report only changes: {"apps": [...]} or {"visible": true}.
+    state: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = _created()
 
 
 class SignalSample(Base):

@@ -58,7 +58,7 @@ from app.services.interviews import (
     refresh_status,
 )
 from app.services.live import announce_end, end_if_consent_lost, open_session_for
-from app.services.notice import SCOPE_KEYS, ensure_current_notice, notice_out
+from app.services.notice import SCOPE_KEYS, ensure_current_notice, notice_out, required_scopes_for
 from app.services.recording_jobs import finish_orphaned
 
 router = APIRouter(prefix="/api/candidate", tags=["candidate"])
@@ -78,7 +78,12 @@ def _audit(db: Session, iv: Interview, action: str, **details: object) -> None:
 
 
 def _notice_out(db: Session, iv: Interview) -> NoticeOut:
-    return notice_out(db, org_name=iv.org.name, retention_days=iv.org.retention_days)
+    return notice_out(
+        db,
+        org_name=iv.org.name,
+        retention_days=iv.org.retention_days,
+        setup_checks=iv.setup_checks,
+    )
 
 
 def _open(iv: Interview) -> None:
@@ -167,6 +172,7 @@ def me(
         mode=iv.mode,
         status=iv.status,
         interviewer_names=[u.full_name for u in iv.interviewers],
+        setup_checks=list(iv.setup_checks or []),
         consent=consent_state(db, iv.id),
         latest_device_check=DeviceCheckOut.model_validate(check) if check else None,
         accommodations=[AccommodationOut.model_validate(a) for a in _accommodations(db, iv)],
@@ -206,13 +212,16 @@ def _consent_record(
     db: Session, iv: Interview, request: Request, action: ConsentAction, agree: bool
 ) -> ConsentRecord:
     n = ensure_current_notice(db)
+    shown = set(required_scopes_for(iv.setup_checks))
     rec = ConsentRecord(
         interview_id=iv.id,
         candidate_id=iv.candidate_id,
         notice_id=n.id,
         notice_sha256=n.sha256,
         action=action,
-        decisions=dict.fromkeys(SCOPE_KEYS, agree),
+        # Only the categories this interview showed the candidate can be agreed to; setup
+        # checks the hiring team did not enable stay False.
+        decisions={k: agree and k in shown for k in SCOPE_KEYS},
         ip_hash=keyed_hash(client_ip(request)),
         user_agent=(request.headers.get("user-agent") or "")[:400],
     )

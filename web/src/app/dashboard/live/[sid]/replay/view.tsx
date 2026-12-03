@@ -6,11 +6,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DevicePanel, EyesPanel, GazeCheckPanel, GazeDirectionPanel, SoundDirectionPanel, TurnTakingPanel } from "@/components/live/advanced";
 import { ApproximateBanner } from "@/components/live/badges";
 import { ObservationFeed } from "@/components/live/feed";
+import { SetupChecksPanel } from "@/components/live/setup-panel";
 import { AudioPanel, HandsPanel, HeadPosturePanel, TranscriptPanel, Unavailable, VisibilityPanel, type SignalView } from "@/components/live/panels";
 import { Timeline } from "@/components/live/timeline";
 import { Badge, ErrorText, formatWhen } from "@/components/ui";
 import { api } from "@/lib/api";
-import type { AudioSample, DeviceReport, GazeCheck, GazeEvent, Observation, TrackingEvent, TurnEvent, VisualSample } from "@/lib/live/protocol";
+import type { AppsEvent, AudioSample, DeviceReport, FocusEvent, GazeCheck, GazeEvent, Observation, PhoneEvent, ScreenEvent, TrackingEvent, TurnEvent, VisualSample } from "@/lib/live/protocol";
 import { SCOPE_LABEL } from "@/lib/live/protocol";
 import { clock, type Timed } from "@/lib/live/series";
 import type { Replay } from "@/lib/live/staff-room";
@@ -42,6 +43,10 @@ export function ReplayPage() {
     const turns: Timed<TurnEvent>[] = [];
     const gaze: Timed<GazeEvent>[] = [];
     const gazeChecks: Timed<GazeCheck>[] = [];
+    const focus: Timed<FocusEvent>[] = [];
+    const screen: Timed<ScreenEvent>[] = [];
+    const apps: Timed<AppsEvent>[] = [];
+    const phone: Timed<PhoneEvent>[] = [];
     for (const s of data?.signals ?? []) {
       const item = { t: s.t_ms, d: s.data };
       if (s.kind === "visual") visual.push(item as unknown as Timed<VisualSample>);
@@ -50,9 +55,13 @@ export function ReplayPage() {
       else if (s.kind === "turn") turns.push(item as unknown as Timed<TurnEvent>);
       else if (s.kind === "gaze") gaze.push(item as unknown as Timed<GazeEvent>);
       else if (s.kind === "gaze_check") gazeChecks.push(item as unknown as Timed<GazeCheck>);
+      else if (s.kind === "focus") focus.push(item as unknown as Timed<FocusEvent>);
+      else if (s.kind === "screen") screen.push(item as unknown as Timed<ScreenEvent>);
+      else if (s.kind === "apps") apps.push(item as unknown as Timed<AppsEvent>);
+      else if (s.kind === "phone") phone.push(item as unknown as Timed<PhoneEvent>);
       else tracking.push(item as unknown as Timed<TrackingEvent>);
     }
-    return { visual, audio, tracking, devices, turns, gaze, gazeChecks };
+    return { visual, audio, tracking, devices, turns, gaze, gazeChecks, focus, screen, apps, phone };
   }, [data]);
 
   const recordings = useMemo(() => (data?.recordings ?? []).filter((r) => r.status === "ready").sort((a, b) => a.offset_ms - b.offset_ms), [data]);
@@ -157,6 +166,7 @@ export function ReplayPage() {
           </section>
 
           <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+            <SetupChecksPanel v={{ scopes: data.scopes, focus: series.focus, screen: series.screen, apps: series.apps, phone: series.phone, companions: null, at: cursor, live: false }} />
             <VisibilityPanel v={view} />
             <GazeDirectionPanel v={view} events={series.gaze} startedAt={new Date(s.started_at).getTime()} />
             <GazeCheckPanel checks={series.gazeChecks} />

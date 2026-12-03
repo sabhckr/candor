@@ -1,7 +1,9 @@
 /** Peer-to-peer media between everyone in the room (a small mesh). Media never passes
  * through Candor's server; it only relays offers, answers and ICE candidates.
  *
- * Glare-free rule: for each pair, the peer with the smaller id makes the offer. */
+  * Glare-free rule: for each pair, the peer with the smaller id makes the first offer. Later
+ * offers (screen sharing starting or stopping) can come from either side; if two offers
+ * cross, the peer with the larger id gives way and offers again afterwards. */
 
 import type { LiveSocket } from "./socket";
 import type { PeerInfo, RtcPayload, ServerMessage } from "./protocol";
@@ -9,6 +11,8 @@ import type { PeerInfo, RtcPayload, ServerMessage } from "./protocol";
 export interface RemoteMedia {
   peer: PeerInfo;
   stream: MediaStream;
+  /** A second video the peer shares (the candidate's screen), if any. Live only. */
+  screen: MediaStream | null;
   state: RTCPeerConnectionState;
 }
 
@@ -16,6 +20,11 @@ export class Mesh {
   private pcs = new Map<string, RTCPeerConnection>();
   private peers = new Map<string, PeerInfo>();
   private streams = new Map<string, MediaStream>();
+  // Per peer: the id of the first stream received (camera and microphone) and any other.
+  private mainId = new Map<string, string>();
+  private screens = new Map<string, MediaStream>();
+  private screen: { track: MediaStreamTrack; stream: MediaStream } | null = null;
+  private reoffer = new Set<string>();
   private pendingIce = new Map<string, RTCIceCandidateInit[]>();
   private off: () => void;
   onChange: (remotes: RemoteMedia[]) => void = () => {};
@@ -39,6 +48,7 @@ export class Mesh {
       [...this.peers.values()].map((peer) => ({
         peer,
         stream: this.streams.get(peer.id) ?? new MediaStream(),
+        screen: this.screens.get(peer.id) ?? null,
         state: this.pcs.get(peer.id)?.connectionState ?? "new",
       })),
     );
@@ -64,7 +74,23 @@ export class Mesh {
     pc.onicecandidate = (e) => {
       if (e.candidate) this.relay(peerId, { kind: "candidate", candidate: e.candidate.toJSON() });
     };
+    if (this.screen) pc.addTrack(this.screen.track, this.screen.stream);
     pc.ontrack = (e) => {
+      const sid = e.streams[0]?.id ?? "";
+      if (!this.mainId.has(peerId)) this.mainId.set(peerId, sid);
+      if (sid && sid !== this.mainId.get(peerId)) {
+        // A second stream: the shared screen. Dropped when the sender removes it.
+        const screen = new MediaStream([e.track]);
+        this.screens.set(peerId, screen);
+        const drop = () => {
+          if (this.screens.get(peerId) === screen) this.screens.delete(peerId);
+          this.emit();
+        };
+        e.streams[0].addEventListener("removetrack", drop, { once: true });
+        e.track.addEventListener("ended", drop, { once: true });
+        this.emit();
+        return;
+      }
       const stream = this.streams.get(peerId) ?? new MediaStream();
       if (!stream.getTracks().includes(e.track)) stream.addTrack(e.track);
       this.streams.set(peerId, stream);
@@ -90,13 +116,21 @@ export class Mesh {
     else if (m.type === "rtc") {
       const pc = this.pc(m.from);
       if (m.data.kind === "description") {
-        await pc.setRemoteDescription(m.data.description);
+        const desc = m.data.description;
+        if (desc.type === "offer" && pc.signalingState !== "stable") {
+          // Offers crossed. The smaller id wins; the other side rolls back and re-offers.
+          if (this.self.id < m.from) return;
+          await pc.setLocalDescription({ type: "rollback" });
+          this.reoffer.add(m.from);
+        }
+        await pc.setRemoteDescription(desc);
         for (const c of this.pendingIce.get(m.from) ?? []) await pc.addIceCandidate(c).catch(() => {});
         this.pendingIce.delete(m.from);
         if (m.data.description.type === "offer") {
           await pc.setLocalDescription(await pc.createAnswer());
           if (pc.localDescription) this.relay(m.from, { kind: "description", description: pc.localDescription.toJSON() });
         }
+        if (pc.signalingState === "stable" && this.reoffer.delete(m.from)) void this.offer(m.from);
       } else if (pc.remoteDescription) {
         await pc.addIceCandidate(m.data.candidate).catch(() => {});
       } else {
@@ -106,6 +140,9 @@ export class Mesh {
   }
 
   private dropPeer(peerId: string) {
+    this.mainId.delete(peerId);
+    this.screens.delete(peerId);
+    this.reoffer.delete(peerId);
     this.pcs.get(peerId)?.close();
     this.pcs.delete(peerId);
     this.peers.delete(peerId);
@@ -114,10 +151,25 @@ export class Mesh {
     this.emit();
   }
 
+  /** Start or stop sending a shared screen to every peer (renegotiates each connection). */
+  async setScreen(track: MediaStreamTrack | null) {
+    const old = this.screen;
+    this.screen = track ? { track, stream: new MediaStream([track]) } : null;
+    for (const [peerId, pc] of this.pcs) {
+      if (old) {
+        const sender = pc.getSenders().find((s) => s.track === old.track);
+        if (sender) pc.removeTrack(sender);
+      }
+      if (this.screen) pc.addTrack(this.screen.track, this.screen.stream);
+      if (pc.signalingState === "stable") await this.offer(peerId).catch(() => undefined);
+      else this.reoffer.add(peerId);
+    }
+  }
+
   /** Swap a local track (e.g. a camera reconnected) without renegotiating. */
   async replaceTrack(track: MediaStreamTrack) {
     for (const pc of this.pcs.values()) {
-      const sender = pc.getSenders().find((x) => x.track?.kind === track.kind || (!x.track && x.dtmf === null && track.kind === "video"));
+      const sender = pc.getSenders().find((x) => (x.track !== this.screen?.track && x.track?.kind === track.kind) || (!x.track && x.dtmf === null && track.kind === "video"));
       await sender?.replaceTrack(track).catch(() => undefined);
     }
   }
@@ -160,5 +212,7 @@ export class Mesh {
     this.pcs.clear();
     this.peers.clear();
     this.streams.clear();
+    this.screens.clear();
+    this.screen = null;
   }
 }

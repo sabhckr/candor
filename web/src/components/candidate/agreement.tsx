@@ -9,8 +9,12 @@ export function AgreementText({
   retentionDays,
   headingLevel = 2,
   linkToFullNotice = true,
+  required,
 }: {
   body: NoticeBody;
+  /** The categories this interview needs. Without it (the public notice) every category is
+   * listed and setup checks are marked as used only when an interview lists them. */
+  required?: string[];
   orgName?: string | null;
   retentionDays?: number | null;
   headingLevel?: 2 | 3;
@@ -18,21 +22,30 @@ export function AgreementText({
 }) {
   const H = `h${headingLevel}` as "h2" | "h3";
   const hClass = "font-display text-2xl";
+  const shown = required ? body.categories.filter((c) => required.includes(c.key)) : body.categories;
   return (
     <div className="space-y-8">
       <section aria-labelledby="ag-what" className="space-y-3">
         <H id="ag-what" className={hClass}>What is monitored, and why</H>
         <ol className="card divide-y divide-line">
-          {body.categories.map((c, i) => (
+          {shown.map((c, i) => (
             <li key={c.key} className="grid gap-1 p-4 sm:grid-cols-[1.5rem_1fr]">
               <span aria-hidden="true" className="text-sm text-muted tabular">{i + 1}.</span>
               <div>
-                <p className="font-medium">{c.title}</p>
+                <p className="font-medium">
+                  {c.title}
+                  {c.setup_check && (
+                    <span className="ml-2 rounded-full border border-line-strong px-2 py-0.5 align-middle text-xs font-normal text-muted">
+                      {required ? "Setup check for this interview" : "Only when an interview lists it"}
+                    </span>
+                  )}
+                </p>
                 <p className="mt-1 text-sm text-ink-2">{c.what}</p>
                 <p className="mt-1 text-sm text-ink-2">
                   <span className="text-muted">Why: </span>
                   {c.purpose}
                 </p>
+                {c.key === "app_check" && body.app_check_list && <AppList list={body.app_check_list} />}
               </div>
             </li>
           ))}
@@ -109,5 +122,25 @@ export function PrivacyNoticeSections({ body }: { body: NoticeBody }) {
         </section>
       ))}
     </div>
+  );
+}
+
+function AppList({ list }: { list: NonNullable<NoticeBody["app_check_list"]> }) {
+  return (
+    <details className="mt-2 rounded-lg border border-line bg-sunken/40 p-3 text-sm">
+      <summary className="cursor-pointer font-medium">The published app list (version {list.version})</summary>
+      <dl className="mt-2 space-y-2">
+        {list.groups.map((g) => (
+          <div key={g.category}>
+            <dt className="text-muted">{g.category}</dt>
+            <dd className="text-ink-2">{g.apps.join(", ")}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-2 text-xs text-muted">
+        Matched by program name only. Many people run these for ordinary reasons; a match is
+        shown to interviewers as a fact, never a judgement.
+      </p>
+    </details>
   );
 }

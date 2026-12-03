@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.models import StaffSession
 from app.models.enums import Role
-from app.services.notice import SCOPE_KEYS
+from app.services.notice import BASE_SCOPES
 from tests.conftest import ORIGIN, PASSWORD, Staff, make_org, make_user, schedule
 
 
@@ -144,7 +144,7 @@ def test_interview_rejects_foreign_interviewer_and_past_start(app_client, org_se
 def test_staff_can_read_current_notice(app_client, org_setup):
     iv = Staff(app_client, "ivan@acme.example")
     n = iv.get("/api/notice/current").json()
-    assert n["required_scopes"] == list(SCOPE_KEYS)
+    assert n["required_scopes"] == list(BASE_SCOPES)
     assert n["org_name"] == "Acme Ltd"
     assert TestClient(app_client.app).get("/api/notice/current").status_code == 401
 

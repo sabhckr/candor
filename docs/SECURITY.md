@@ -10,7 +10,7 @@ not only classic breaches. This model covers both.
 | --- | --- |
 | Candidate identity, CV, contact details | personal data |
 | Live and recorded video/audio | biometric-adjacent personal data |
-| Gaze, sound and integrity measurements | behavioural data, easy to misinterpret |
+| Gaze, sound and setup-check measurements | behavioural data, easy to misinterpret |
 | Accommodation requests | may reveal health or disability (special category) |
 | Consent records and audit log | legal evidence; integrity matters more than secrecy |
 | Staff credentials and sessions | account takeover → access to all of the above |
@@ -23,7 +23,7 @@ not only classic breaches. This model covers both.
   assigned to; HR in one org trying to reach another org's data.
 * **Over-reaching operator**: an organisation using Candor to infer things it shouldn't
   (honesty, personality) or to monitor beyond the interview.
-* **Candidate-side tampering**: forged device-check or integrity results.
+* **Candidate-side tampering**: forged device-check or setup-check results.
 * **Supply chain / infrastructure**: compromised dependency, leaked backups.
 
 ## Threats and controls
@@ -86,6 +86,18 @@ Status: ✅ implemented and tested · 🟡 partial · 🔜 planned (phase).
 | Over-retention | per-org `retention_days`; purge jobs; S3 lifecycle rules | 🟡 field exists; 🔜 jobs (2b) |
 | Unfulfilled access/erasure requests | requests recorded and shown to HR | 🟡 fulfilment tooling 🔜 2b |
 
+### Setup checks and companion devices
+
+| Threat | Control | Status |
+| --- | --- | --- |
+| Monitoring beyond what was agreed | each check is an agreement category; enabling one after agreement makes it out of date; endpoints answer 403 without the scope | ✅ `test_setup_checks.py` |
+| Helper collecting more than app names | matches locally against the published list and sends ids only; unknown ids refused (422); `--preview` | ✅ `test_app_check_helper.py` |
+| Stolen pairing code or phone link | 8-digit code, single use, 10 min, rate-limited; phone link 30 min; tokens stored as digests; a new pairing unpairs the old device | ✅ |
+| Phone token in logs or history | token in the URL fragment, moved into session storage and removed from the address bar | ✅ e2e |
+| Candidate forging app/phone events over the WebSocket | those kinds are server-only | ✅ |
+| Devices reporting after the interview | room end or withdrawal answers 410; the helper exits | ✅ |
+| Helper talking to a fake server in clear text | https required except localhost | ✅ |
+
 ### Integrity of evidence
 
 | Threat | Control | Status |
@@ -113,8 +125,12 @@ Status: ✅ implemented and tested · 🟡 partial · 🔜 planned (phase).
   never a decision input on its own. Gaze direction changes are stored as plain directions
   (no "looked away" or "attention" wording), produce no observations, and a screen point is
   shown only from a calibration good enough to support it.
-* A determined candidate can defeat any browser-based integrity signal. Candor surfaces
-  events for conversation, not verdicts.
+* A determined candidate can defeat any setup check (rename a process, use a second
+  computer, leave the phone page open in a drawer). Candor surfaces events for
+  conversation, not verdicts.
+* The app check helper is a Python script until signed installers exist; candidates must
+  trust the download. It is short, stdlib-only and readable, and `--preview` shows exactly
+  what it would send.
 * Invitation links are bearer tokens until identity verification lands (Phase 3b).
 * Measurements are computed in the candidate's browser and can be altered by a determined
   candidate. They are labelled as approximate client measurements, never proof.

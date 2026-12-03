@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -27,7 +28,8 @@ from app.models import (
     Job,
     User,
 )
-from app.models.enums import ActorType, InterviewStatus, RequestStatus, Role
+from app.models.enums import ActorType, InterviewMode, InterviewStatus, RequestStatus, Role
+from app.realtime.bus import notify_consent_changed
 from app.schemas import (
     AccommodationOut,
     AccommodationResolveIn,
@@ -45,6 +47,7 @@ from app.schemas import (
     JobIn,
     JobOut,
     NoticeOut,
+    SetupChecksIn,
 )
 from app.services import audit
 from app.services.access import can_access
@@ -55,7 +58,8 @@ from app.services.interviews import (
     open_request_count,
     refresh_status,
 )
-from app.services.notice import notice_out
+from app.services.live import open_session_for
+from app.services.notice import SETUP_CHECKS, notice_out
 
 router = APIRouter(prefix="/api", tags=["hiring"])
 
@@ -220,6 +224,10 @@ def create_interview(
         )
         if len(interviewers) != len(set(body.interviewer_ids)):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown interviewer")
+    if body.mode != InterviewMode.MONITORED and body.setup_checks:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "setup checks need a monitored interview"
+        )
     if as_utc(body.scheduled_start) < utcnow():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "start time is in the past")
     iv = Interview(
@@ -229,6 +237,7 @@ def create_interview(
         scheduled_start=body.scheduled_start,
         duration_minutes=body.duration_minutes,
         mode=body.mode,
+        setup_checks=_ordered_checks(body.setup_checks),
         created_by=ctx.user.id,
         interviewers=interviewers,
     )
@@ -242,9 +251,49 @@ def create_interview(
         action="interview.created",
         target_type="interview",
         target_id=iv.id,
-        details={"mode": str(body.mode)},
+        details={"mode": str(body.mode), "setup_checks": iv.setup_checks},
     )
     db.commit()
+    return _summary(db, iv)
+
+
+def _ordered_checks(checks: Sequence[str]) -> list[str]:
+    """Distinct checks, in the order the agreement lists them."""
+    return [k for k in SETUP_CHECKS if k in set(checks)]
+
+
+@router.put("/interviews/{interview_id}/setup-checks", response_model=InterviewSummaryOut)
+def set_setup_checks(
+    interview_id: uuid.UUID,
+    body: SetupChecksIn,
+    ctx: StaffContext = HR,
+    db: Session = Depends(get_db),
+) -> InterviewSummaryOut:
+    """Choose the optional setup checks. Not while the room is open: the candidate would be
+    measured under terms they have not seen. Adding a check means the existing agreement no
+    longer covers the interview, so the candidate is asked to agree again."""
+    iv = _visible_interview(db, ctx, interview_id)
+    if iv.status in TERMINAL or open_session_for(db, iv.id) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "setup checks can't change now")
+    if iv.mode != InterviewMode.MONITORED and body.setup_checks:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "setup checks need a monitored interview"
+        )
+    before = list(iv.setup_checks or [])
+    iv.setup_checks = _ordered_checks(body.setup_checks)
+    audit.record(
+        db,
+        org_id=ctx.user.org_id,
+        actor_type=ActorType.USER,
+        actor_id=ctx.user.id,
+        action="interview.setup_checks_changed",
+        target_type="interview",
+        target_id=iv.id,
+        details={"before": before, "after": iv.setup_checks},
+    )
+    refresh_status(db, iv)
+    db.commit()
+    notify_consent_changed(iv.id)
     return _summary(db, iv)
 
 
