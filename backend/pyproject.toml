@@ -14,6 +14,8 @@ dependencies = [
   "email-validator>=2.1",
   "argon2-cffi>=23.1",
   "redis>=5.0",
+  # Short-lived TURN credentials from Cloudflare (app/realtime/ice.py).
+  "httpx>=0.27",
   # Recordings: AES-GCM encryption, and duration probing.
   "cryptography>=43",
   "av>=12",

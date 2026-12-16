@@ -50,7 +50,9 @@ or a recorded manual check; anything else is marked.
   end, scope removal, disconnect or page hide (e2e-tested)
 - ✅ Encrypted recording (per-recording key, seekable playback, audited), only if agreed
 - ✅ Interviewer notes with quick-tag categories, wording-checked
-- 🔜 TURN server in docker-compose (coturn) and documented `CANDOR_ICE_SERVERS`
+- ✅ Cloudflare Realtime TURN: short-lived per-participant credentials in the room welcome,
+  falling back to static servers (`app/realtime/ice.py`)
+- 🔜 Self-hosted TURN option in docker-compose (coturn)
 - 🔜 Redis pub/sub event bus so the API can run more than one worker
 - 🔜 Reconnect without losing the room (today a drop shows "Rejoin")
 - ⬜ SFU (LiveKit) for larger panels and poor networks; staff-to-staff video in panels

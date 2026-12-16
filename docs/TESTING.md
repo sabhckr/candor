@@ -21,6 +21,7 @@ database must be dedicated to tests.
 | `tests/test_live.py` | room lifecycle, socket security (Origin, CSRF hello, assignment, closed rooms), measurement ingest and strict schemas, rules → feed, video-only mode stores nothing, withdrawal mid-interview, transcription (fake engine), notes and reviews (judgmental notes refused), categories and guardrail, encrypted recording round trip with ffmpeg |
 | `tests/test_setup_checks.py` | setup checks off by default, ordering, agreement scopes and re-agreement, locked while the room is open, full-screen and screen events with scope checks, app-check pairing/reports/expiry/unpairing, phone events and throttling, a closed phone page reported once and reopened, watchdog lost/reconnect, 410 after end or withdrawal, guardrail over every setup-check text |
 | `tests/test_app_check_helper.py` | the real helper script: name normalising, `ps`/`tasklist`/`/proc` parsing, list matching, https rule, a full run against the API until the room ends, Ctrl+C sends a final report, `--preview` sends nothing, the downloadable copy matches the source |
+| `tests/test_ice.py` | Cloudflare TURN credentials: request shape (key id, bearer secret, ttl, session-id label), port 53 URLs dropped, fallback to static servers on errors, timeouts or responses without credentials; `test_live.py` checks they reach only the room welcome |
 | `tests/test_live_rules.py` | rule thresholds and wording, needs-verification patterns, guardrail on rule and AI text, AI input is numbers + transcript only |
 
 ## Frontend

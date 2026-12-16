@@ -135,6 +135,8 @@ Status: ✅ implemented and tested · 🟡 partial · 🔜 planned (phase).
 * Measurements are computed in the candidate's browser and can be altered by a determined
   candidate. They are labelled as approximate client measurements, never proof.
 * Without a TURN server, media between some networks fails; with a third-party TURN
-  service, encrypted media (DTLS-SRTP) transits that service.
+  service (e.g. Cloudflare), encrypted media (DTLS-SRTP) transits that service, which can't
+  decrypt it. Cloudflare TURN credentials are short-lived, issued per participant only after
+  the room socket is authenticated, and the key secret never reaches browsers.
 * The AI description provider (Anthropic) receives per-minute numbers and transcript text
   when `ai_descriptions` is agreed and an API key is configured.
