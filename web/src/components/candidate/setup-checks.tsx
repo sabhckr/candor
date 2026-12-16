@@ -165,7 +165,7 @@ function AppCheck({ status, live }: { status: Companions["app_check"] | null; li
       {(!paired || !status?.connected) && (
         <ol className="list-decimal space-y-1.5 pl-5 text-xs text-ink-2">
           <li>
-            <a href={HELPER} download className="text-accent underline">Download the helper</a> (one Python file, readable, nothing to install; needs Python 3.9 or newer).
+            <a href={HELPER} download className="text-accent underline">Download the helper</a> (one Python file, readable, nothing to install; needs Python 3.10 or newer).
           </li>
           <li>
             {code ? (

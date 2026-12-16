@@ -15,7 +15,7 @@ What it does
 It stops by itself when the interview room closes or the agreement is withdrawn. Press
 Ctrl+C to stop it at any time; interviewers then see "App check stopped by the candidate".
 
-Uses only the Python standard library (Python 3.9 or newer). No installation needed:
+Uses only the Python standard library (Python 3.10 or newer). No installation needed:
 
     python3 candor_app_check.py --server https://candor.example.com
 

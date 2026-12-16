@@ -97,7 +97,7 @@ or a recorded manual check; anything else is marked.
   to return; short blips ignored
 - ✅ Screen sharing to interviewers over the existing P2P mesh (second track, renegotiated),
   live only and never recorded; surface type and "more than one display" reported
-- ✅ App check helper: stdlib Python 3.9+, one-time 8-digit pairing code, sends only ids
+- ✅ App check helper: stdlib Python 3.10+, one-time 8-digit pairing code, sends only ids
   from the published app list, `--preview` shows what it would send; CI on three OSes
 - ✅ Phone companion page: page left / back, picked up or moved; no camera, mic or location;
   token kept in the URL fragment

@@ -18,7 +18,7 @@ see "Listed app running: AnyDesk (remote control)" with those reasons, never a j
 
 ## Run it
 
-Python 3.9 or newer, standard library only. Nothing to install.
+Python 3.10 or newer, standard library only. Nothing to install.
 
 ```bash
 python3 candor_app_check.py --server https://candor.example.com

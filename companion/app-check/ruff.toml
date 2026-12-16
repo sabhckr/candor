@@ -1,5 +1,5 @@
-# The helper runs on candidates' computers, so it supports Python 3.9+ and stays stdlib-only.
-target-version = "py39"
+# The helper runs on candidates' computers, so it supports Python 3.10+ and stays stdlib-only.
+target-version = "py310"
 line-length = 100
 
 [lint]
