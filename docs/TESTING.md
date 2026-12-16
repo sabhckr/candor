@@ -19,6 +19,8 @@ database must be dedicated to tests.
 | `tests/test_candidate_flow.py` | invitation links, notice integrity, opt-in consent, device-check readiness, decline → alternative, accommodations, privacy centre, cancellation, cookie separation |
 | `tests/test_audit_and_ops.py` | audit chain + tamper detection, append-only triggers, security headers, production config guards (incl. recording key) |
 | `tests/test_live.py` | room lifecycle, socket security (Origin, CSRF hello, assignment, closed rooms), measurement ingest and strict schemas, rules → feed, video-only mode stores nothing, withdrawal mid-interview, transcription (fake engine), notes and reviews (judgmental notes refused), categories and guardrail, encrypted recording round trip with ffmpeg |
+| `tests/test_setup_checks.py` | setup checks off by default, ordering, agreement scopes and re-agreement, locked while the room is open, full-screen and screen events with scope checks, app-check pairing/reports/expiry/unpairing, phone events and throttling, a closed phone page reported once and reopened, watchdog lost/reconnect, 410 after end or withdrawal, guardrail over every setup-check text |
+| `tests/test_app_check_helper.py` | the real helper script: name normalising, `ps`/`tasklist`/`/proc` parsing, list matching, https rule, a full run against the API until the room ends, Ctrl+C sends a final report, `--preview` sends nothing, the downloadable copy matches the source |
 | `tests/test_live_rules.py` | rule thresholds and wording, needs-verification patterns, guardrail on rule and AI text, AI input is numbers + transcript only |
 
 ## Frontend
@@ -44,7 +46,7 @@ a tracker that measures the eyes separately from the head passes A–D; eye angl
 the eye angle fails A, B and C and gets no gain; a direction invented during blinks fails D;
 no data gives no verdict. The live-room e2e runs the whole check on the synthetic camera
 (no face) and expects "not enough data" for every test, never a pass or fail.
-`tests/unit/scheduler.test.ts` covers the frame scheduler's priorities and
+`tests/unit/setup.test.ts` covers full-screen/tab/focus tallies, screen, app and phone state at a time (live and replay); `tests/unit/qr.test.ts` checks the in-house QR encoder (size by version, finder patterns, determinism, the version-10 limit, the SVG path); its output was also decoded with macOS CoreImage during development. `tests/unit/scheduler.test.ts` covers the frame scheduler's priorities and
 minimum rates.
 
 API types are generated from the backend's OpenAPI (`npm run gen:api`), so contract
@@ -72,6 +74,13 @@ off/on appears in the feed; a note is added and a judgmental one is refused; a d
 is reviewed; the candidate withdraws, every track stops on their side and HR is told;
 the replay opens. Set `E2E_SCREENSHOTS=<dir>` to save screenshots of both rooms.
 
+`e2e/setup-checks.spec.ts` schedules an interview with all four setup checks: the
+candidate sees them in the agreement; *Join* opens full screen and leaving it is reported
+with its duration; a synthetic entire-screen share reaches HR and stops; the real helper is
+started with `python3` using the code from the room, reports, and is stopped with Ctrl+C;
+an emulated iPhone opens the companion link, leaves the page and comes back, then is reloaded (reported as closed, then connected again); the feed and
+panel contain no judgement words; the replay shows the panel. Needs `python3` on the path.
+
 Expected console noise: MediaPipe prints `INFO: Created TensorFlow Lite XNNPACK delegate`
 to stderr, which Chrome shows as a console error.
 
@@ -82,4 +91,8 @@ to stderr, which Chrome shows as a console error.
 * Tracking quality with real faces (the synthetic camera has no face, so e2e covers the
   pipeline, not accuracy).
 * Two machines on different networks (needs a TURN server).
+* Screen sharing in Safari and Firefox; full screen on macOS with a second display.
+* The phone companion on real iOS Safari and Android Chrome (motion permission, screen
+  lock, Wake Lock).
+* The helper on real Windows and Linux desktops with the listed apps running.
 * Screen-reader pass (VoiceOver, NVDA) over the candidate flow.

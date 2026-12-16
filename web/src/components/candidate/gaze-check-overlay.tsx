@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui";
+import { borrowFullscreen, returnFullscreen } from "@/lib/fullscreen";
 import { CHECK_STEPS, type CheckStep, type GazeCheckResult } from "@/lib/live/gaze-check";
 
 /** Controls the overlay needs from the candidate's room. */
@@ -57,7 +58,7 @@ export function GazeCheckOverlay({
 
   useEffect(
     () => () => {
-      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+      returnFullscreen();
     },
     [],
   );
@@ -76,7 +77,7 @@ export function GazeCheckOverlay({
       else {
         room.step(null);
         room.finish();
-        if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+        returnFullscreen();
         setPhase({ kind: "done" });
       }
     }, st.durationMs);
@@ -85,7 +86,7 @@ export function GazeCheckOverlay({
 
   function begin() {
     room.start();
-    void document.documentElement.requestFullscreen?.().catch(() => undefined);
+    borrowFullscreen();
     setPhase({ kind: "step", i: 0, ready: true });
   }
 

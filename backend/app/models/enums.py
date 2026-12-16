@@ -80,6 +80,11 @@ class SignalKind(StrEnum):
     TURN = "turn"
     GAZE = "gaze"  # approximate gaze-direction change (center/left/right/up/down/unknown)
     GAZE_CHECK = "gaze_check"  # result of the candidate's guided gaze-tracking check
+    # Setup checks the hiring team enabled for the interview (see notice 2026-12.4).
+    FOCUS = "focus"  # full screen, tab visibility and window focus of the interview window
+    SCREEN = "screen"  # screen sharing state, shared surface and number of displays
+    APPS = "apps"  # app-check helper reports (server-created from the paired helper)
+    PHONE = "phone"  # phone companion page state (server-created from the paired phone)
 
 
 class Provenance(StrEnum):

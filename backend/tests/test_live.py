@@ -22,6 +22,7 @@ from app.models import Observation, Recording, SignalSample, TranscriptSegment
 from app.models.enums import RecordingStatus
 from app.realtime import describe, transcribe
 from app.services import recording_jobs
+from app.services.notice import BASE_SCOPES
 from tests.conftest import ORIGIN, PASSWORD, schedule
 from tests.test_candidate_flow import GOOD_CHECK
 
@@ -291,7 +292,8 @@ def test_room_needs_the_current_agreement(client, org_setup):
     me = client.get("/api/candidate/me").json()
     assert me["status"] == "in_progress" and me["live_session_open"] is True
     live = client.get("/api/candidate/live").json()
-    assert live["open"] and live["session_id"] == sid and all(live["scopes"].values())
+    assert live["open"] and live["session_id"] == sid
+    assert all(live["scopes"][k] for k in BASE_SCOPES)
 
 
 def test_alternative_interviews_have_no_room(client, org_setup):

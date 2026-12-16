@@ -22,6 +22,11 @@ BUILT_IN: tuple[tuple[str, str, str], ...] = (
     ("speech", "Speech & pauses", "Speaking time, pauses and the transcript."),
     ("audio", "Audio conditions", "Microphone level, background sound and clipping."),
     ("technical", "Connection & tracking", "Tracking availability and connection problems."),
+    (
+        "setup",
+        "Setup checks",
+        "Full screen, screen sharing, app check and phone companion, when enabled.",
+    ),
     ("summary", "AI summaries", "Short AI-written descriptions of the measurements."),
     ("note", "Interviewer notes", "Free-text notes written by interviewers."),
 )

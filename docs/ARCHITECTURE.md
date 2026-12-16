@@ -4,7 +4,7 @@
 
 Candor is an interview platform for HR teams. Candidates take part voluntarily after a
 transparent, versioned monitoring notice. Interviewers get live video, environment and
-integrity signals and AI assistance, each clearly labelled as **measured**, **AI
+setup-check signals and AI assistance, each clearly labelled as **measured**, **AI
 interpretation** or **human judgment**. Nothing in Candor rejects a candidate on its own.
 
 This document is the Phase 1 deliverable: repository assessment, structure, schema, API,
@@ -216,6 +216,12 @@ and an allowed `Origin`.
 | `POST /api/candidate/live/recordings` · `PUT …/chunks/{seq}` · `POST …/finish` | candidate | recording upload (only with the recording category agreed) |
 | `GET /api/recordings/{id}/media` | staff | decrypted, seekable playback (Range); playback is audited |
 | `WS /api/ws/live/{sid}?role=candidate\|staff` | both | see §6 |
+| `PUT /api/interviews/{id}/setup-checks` | HR | choose setup checks (not while the room is open) |
+| `POST /api/candidate/live/app-check/pair` · `POST /api/candidate/live/phone/link` | candidate | one-time pairing code (10 min) / phone link (30 min) |
+| `GET /api/candidate/live/companions` · `GET /api/live/{sid}/companions` | candidate / staff | the same status of paired devices to both sides |
+| `GET /api/companion/app-list` | public | the published app list the helper matches against |
+| `POST /api/companion/app-check/pair` · `POST /api/companion/app-check/report` | helper | pair with the code; report listed app ids every 5 s |
+| `POST /api/companion/phone/event` | phone page | open, heartbeat, hidden, visible, moved, closed |
 
 ### Planned
 
@@ -223,7 +229,6 @@ and an allowed `Origin`.
 | --- | --- |
 | 2b | `POST /api/data-requests/{id}/fulfil` (export bundle / erasure job), `PATCH /api/org/retention`, staff deactivation, password reset |
 | 3b | SFU room tokens (if we move off the P2P mesh), identity confirmation |
-| 5 | `POST /api/interviews/{id}/integrity-events`, agent enrolment endpoints |
 | 6 | `GET/POST …/evaluations`, `POST …/reports` (render), `GET /api/reports/{id}.pdf`, comparisons by job |
 
 ## 6. Real-time architecture (built)
@@ -330,19 +335,32 @@ Principles: **agreement-gated, on device first, provenance on every output, huma
   agreement, camera switched off, tracker failed (with reason, e.g. low light), no recent
   measurements, or the server capability is off.
 
-## 8. Integrity signals (Phase 5) and what a web app can and cannot do
+## 8. Setup checks (Phase 5, built) and what a web app can and cannot do
 
-| Signal | Mechanism | Limits stated in product |
-| --- | --- | --- |
-| Focus / visibility loss | `visibilitychange`, `blur` | cannot see what the candidate switched to |
-| Full-screen exit | Fullscreen API | some OSes and assistive tech exit full screen legitimately |
-| Large paste into answer fields | `paste` event size on Candor inputs only | nothing outside Candor's own inputs |
-| Screen-share interruption | `MediaStreamTrack.onended` on an authorised share | only for shares the candidate started in Candor |
-| Extension interference | DOM mutation checks on Candor's own nodes | many extensions are undetectable; not reported as proof |
-| USB / display / devices | **optional managed desktop agent** only, explicit OS permission, separate consent | a normal website cannot and will not scan devices or networks |
+HR chooses setup checks per monitored interview. Each is a category of the one monitoring
+agreement (`required_scopes_for(setup_checks)` = base scopes + chosen checks); the candidate
+sees only the ones this interview uses, marked "Setup check for this interview". Choosing
+them after the candidate agreed makes the agreement out of date until they agree again, and
+they can't change while the room is open.
 
-All integrity events are shown as a neutral timeline ("Interview page lost focus, 12 s").
-None is labelled as cheating.
+| Check | Mechanism | Reported | Limits stated in product |
+| --- | --- | --- | --- |
+| Full screen | Fullscreen API, requested in the *Join* click; `visibilitychange`, `blur` | left full screen / tab hidden / out of focus, with durations (changes under 1 s ignored) | can't see what the candidate switched to; some OSes and assistive tech leave full screen on their own |
+| Screen sharing | `getDisplayMedia`, sent as a second WebRTC track to interviewers | started (entire screen / window / tab), stopped, declined; more than one display (`screen.isExtended`) | live only, never recorded; only what the candidate chose to share |
+| App check | desktop helper (`companion/app-check`), stdlib Python, paired by a one-time code | ids of **listed** apps running (remote control, virtual camera, streaming, AI assistant); start/stop; lost connection | sees only process names it matches against the published list; nothing else leaves the computer; easy to stop, and stopping is shown |
+| Phone companion | a web page opened from a QR code, kept open on the desk | page left / back (other app, screen locked), picked up or moved, closed, stopped responding | no camera, microphone or location; can't see what else the phone does |
+
+App and phone events are created on the server from the companion endpoints
+(`ingest_server_signal`), so the candidate's browser can't send them over the WebSocket.
+Companion tokens are stored as digests; the phone token travels in the URL fragment so it
+never reaches server logs; device rows are locked on update so concurrent reports apply
+once; a watchdog marks devices lost after 20 s (helper) / 30 s (phone; 10 min while the page
+is hidden). Ending the room or withdrawing consent answers 410 and the helper exits.
+
+Interviewers see a **Setup checks** panel (live and in replay) and neutral feed entries
+("Left full screen for 5 s", "Listed app running: AnyDesk (remote control)"). Each
+observation lists ordinary explanations. None is labelled as cheating, and the rule
+guardrail rejects judgement words in any setup-check text.
 
 ## 9. Provenance as the product's visual contract
 
@@ -369,6 +387,6 @@ See [ROADMAP.md](ROADMAP.md) for the living TODO list. Summary:
 | 2 | Auth, orgs, roles, jobs/rubrics, candidates, invitations, consolidated agreement, accommodations, audit | **done**; 2b: data-request fulfilment, retention jobs, password reset |
 | 3 | Live room: P2P video, WebSocket hub, notes, end/withdraw, encrypted recording | **done**; 3b: TURN in compose, SFU for panels, identity check |
 | 4 | On-device face/gaze/hands/posture/audio, transcription, rules, AI descriptions, synchronised timeline and replay | **done (first version)** |
-| 5 | Browser integrity events, optional desktop agent | |
+| 5 | Setup checks: full screen, screen sharing, app check helper, phone companion | **done (first version)**; signed helper binaries next |
 | 6 | Rubric scoring, competency evidence, reports, PDF export, comparisons | |
 | 7 | Hardening: CSP nonces, pen test, load test, accessibility audit, deployment | ongoing |

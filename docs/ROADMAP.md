@@ -88,11 +88,25 @@ or a recorded manual check; anything else is marked.
   with results published in the docs
 - 🔜 Retention purge for signals, transcripts, observations and recordings
 
-## Phase 5: integrity ⬜
+## Phase 5: setup checks ✅ (first version)
 
-- ⬜ Focus/visibility, fullscreen, large-paste events from Candor's own pages
-- ⬜ Authorised screen-share interruption detection
-- ⬜ Optional managed desktop agent (separate consent, OS permission prompts, signed builds)
+- ✅ HR picks setup checks per monitored interview; each one is a category in the one
+  monitoring agreement, shown only when the interview uses it; changing them after the
+  candidate agreed asks for agreement again; locked while the room is open
+- ✅ Full-screen interview: exits, hidden tab and lost focus with durations; neutral prompt
+  to return; short blips ignored
+- ✅ Screen sharing to interviewers over the existing P2P mesh (second track, renegotiated),
+  live only and never recorded; surface type and "more than one display" reported
+- ✅ App check helper: stdlib Python 3.10+, one-time 8-digit pairing code, sends only ids
+  from the published app list, `--preview` shows what it would send; CI on three OSes
+- ✅ Phone companion page: page left / back, picked up or moved; no camera, mic or location;
+  token kept in the URL fragment
+- ✅ Unsigned one-file helper binaries for Linux, macOS and Windows built in CI (PyInstaller)
+- 🔜 Sign them (Apple Developer ID + notarisation, Windows code signing) and offer them in
+  the interview room instead of the script
+- 🔜 Real-phone check (iOS Safari motion permission, Android Chrome, screen lock timing)
+- ✅ Closing the phone page is reported as closed (`pagehide`), separately from going quiet
+- ⬜ Large-paste events from Candor's own answer fields
 
 ## Phase 6: reporting ⬜
 

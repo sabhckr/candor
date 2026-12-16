@@ -14,7 +14,7 @@
 import { api } from "@/lib/api";
 import { AcousticTracker, type AcousticInfo } from "./acoustic";
 import { AudioMeter, speechFrame } from "./audio";
-import type { DeviceReport, GazeCheck, Overlay, PipelineInfo, Scopes, ServerMessage, TrackerState, TrackingEvent } from "./protocol";
+import type { DeviceReport, FocusEvent, GazeCheck, Overlay, PipelineInfo, Scopes, ScreenEvent, ServerMessage, TrackerState, TrackingEvent } from "./protocol";
 import { SessionRecorder } from "./recorder";
 import { Mesh, type RemoteMedia } from "./rtc";
 import { LiveSocket } from "./socket";
@@ -46,6 +46,12 @@ export interface RoomSnapshot {
   calibration: { state: "none" | "running" | "done" | "failed"; error: number | null };
   /** The optional guided gaze check (its result is also sent to the interviewers). */
   gazeCheck: { state: "none" | "running" | "scoring" | "done" | "failed"; result: GazeCheck | null };
+  /** Setup checks this interview uses (only those the agreement covers). */
+  setup: {
+    /** Null when full screen isn't part of this interview. */
+    fullscreen: boolean | null;
+    screen: { state: "off" | "sharing" | "declined" | "unsupported"; surface: ScreenEvent["surface"] };
+  };
 }
 
 const initial: RoomSnapshot = {
@@ -62,6 +68,7 @@ const initial: RoomSnapshot = {
   parts: {},
   calibration: { state: "none", error: null },
   gazeCheck: { state: "none", result: null },
+  setup: { fullscreen: null, screen: { state: "off", surface: null } },
 };
 
 const VIDEO: MediaTrackConstraints = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } };
@@ -81,6 +88,8 @@ export class CandidateRoom {
   private stopped = false;
   private reconnecting = false;
   private overlaySentAt = -Infinity;
+  private unwatchFocus: (() => void) | null = null;
+  private screenTrack: MediaStreamTrack | null = null;
 
   constructor(
     private csrf: string,
@@ -141,6 +150,7 @@ export class CandidateRoom {
       this.set({ status: "live", scopes: welcome.scopes });
       this.every(15_000, () => socket.ping());
       socket.ping();
+      this.watchFocus(welcome.scopes);
       await this.startMeasurement(welcome.scopes);
     } catch (e) {
       const message =
@@ -366,9 +376,11 @@ export class CandidateRoom {
     this.signal("device", report);
   }
 
-  private signal(kind: "visual" | "audio" | "tracking" | "device" | "turn" | "gaze" | "gaze_check", data: unknown, at?: number) {
+  private signal(kind: "visual" | "audio" | "tracking" | "device" | "turn" | "gaze" | "gaze_check" | "focus" | "screen", data: unknown, at?: number) {
     if (this.stopped) return;
     const s = this.snap.scopes;
+    if (kind === "focus" && !s.fullscreen) return;
+    if (kind === "screen" && !s.screen_share) return;
     if ((kind === "tracking" || kind === "device") && !s.visual_observation && !s.audio_observation) return;
     if (kind === "turn" && !s.audio_observation) return;
     this.socket?.send({ type: "signal", kind, t_ms: at ?? this.socket.now(), data });
@@ -406,6 +418,12 @@ export class CandidateRoom {
       this.recorder = null;
       this.part("recording", null);
     }
+    if (!scopes.fullscreen && this.unwatchFocus) {
+      this.unwatchFocus();
+      this.unwatchFocus = null;
+      this.set({ setup: { ...this.snap.setup, fullscreen: null } });
+    }
+    if (!scopes.screen_share && this.screenTrack) this.stopScreen();
   }
 
   // ---------------------------------------------------------------- calibration
@@ -460,6 +478,93 @@ export class CandidateRoom {
     this.set({ gazeCheck: { state: "none", result: null } });
   }
 
+  // ---------------------------------------------------------------- setup checks
+
+  /** Full screen, tab visibility and window focus, reported when they change and every few
+   * seconds while not normal. Nothing about what else is on screen is read. */
+  private watchFocus(scopes: Scopes) {
+    if (!scopes.fullscreen) return;
+    const state = (cause: FocusEvent["cause"]): FocusEvent => ({
+      fullscreen: document.fullscreenEnabled ? document.fullscreenElement !== null : null,
+      visible: document.visibilityState === "visible",
+      focused: document.hasFocus(),
+      cause,
+    });
+    const report = (cause: FocusEvent["cause"]) => {
+      const s = state(cause);
+      this.set({ setup: { ...this.snap.setup, fullscreen: s.fullscreen } });
+      this.signal("focus", s);
+    };
+    const onFull = () => report(document.fullscreenElement ? "fullscreen_enter" : "fullscreen_exit");
+    const onVis = () => report(document.visibilityState === "visible" ? "visible" : "hidden");
+    const onBlur = () => report("blur");
+    const onFocus = () => report("focus");
+    document.addEventListener("fullscreenchange", onFull);
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    const timer = window.setInterval(() => {
+      const s = state("state");
+      if (s.fullscreen === false || !s.visible || !s.focused) this.signal("focus", s);
+    }, 10_000);
+    this.unwatchFocus = () => {
+      document.removeEventListener("fullscreenchange", onFull);
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+      clearInterval(timer);
+    };
+    report("state");
+  }
+
+  /** Must run from a click: browsers only allow full screen after a user gesture. */
+  enterFullscreen() {
+    void document.documentElement.requestFullscreen?.().catch(() => undefined);
+  }
+
+  /** Ask the browser to share a screen. Must run from a click. */
+  async shareScreen() {
+    if (!this.snap.scopes.screen_share || this.stopped) return;
+    const displays = displaysReported();
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      this.set({ setup: { ...this.snap.setup, screen: { state: "unsupported", surface: null } } });
+      return this.signal("screen", { state: "unsupported", surface: null, displays } satisfies ScreenEvent);
+    }
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: "monitor" },
+        audio: false,
+        // Chromium hints: offer whole screens first and leave this tab out of the list.
+        ...({ monitorTypeSurfaces: "include", selfBrowserSurface: "exclude", surfaceSwitching: "include" } as object),
+      } as DisplayMediaStreamOptions);
+    } catch {
+      this.set({ setup: { ...this.snap.setup, screen: { state: "declined", surface: null } } });
+      return this.signal("screen", { state: "declined", surface: null, displays } satisfies ScreenEvent);
+    }
+    const track = stream.getVideoTracks()[0];
+    if (!track) return;
+    if (this.stopped) return track.stop();
+    this.screenTrack?.stop();
+    this.screenTrack = track;
+    const raw = (track.getSettings() as MediaTrackSettings & { displaySurface?: string }).displaySurface;
+    const surface: ScreenEvent["surface"] = raw === "monitor" || raw === "window" || raw === "browser" ? raw : "unknown";
+    track.addEventListener("ended", () => this.stopScreen(), { once: true });
+    this.set({ setup: { ...this.snap.setup, screen: { state: "sharing", surface } } });
+    this.signal("screen", { state: "sharing", surface, displays } satisfies ScreenEvent);
+    await this.mesh?.setScreen(track);
+  }
+
+  stopScreen() {
+    const track = this.screenTrack;
+    if (!track) return;
+    this.screenTrack = null;
+    track.stop();
+    void this.mesh?.setScreen(null);
+    this.set({ setup: { ...this.snap.setup, screen: { state: "off", surface: null } } });
+    this.signal("screen", { state: "stopped", surface: null, displays: displaysReported() } satisfies ScreenEvent);
+  }
+
   // ---------------------------------------------------------------- controls
 
   setCamera(on: boolean) {
@@ -484,12 +589,19 @@ export class CandidateRoom {
   private finish(status: "ended" | "left" | "lost", reason: string | null = null) {
     if (this.stopped && this.snap.status !== "live") return;
     this.teardown();
+    // Only when the interview itself finishes: a remount (or React's development double
+    // mount) tears the room down too, and must not take the candidate out of full screen.
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
     this.set({ status, endedReason: reason, remotes: [], local: null, parts: {} });
   }
 
   /** Switch every device, tracker, upload and connection off. Idempotent. */
   teardown() {
     this.stopped = true;
+    this.unwatchFocus?.();
+    this.unwatchFocus = null;
+    this.screenTrack?.stop();
+    this.screenTrack = null;
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     this.vision?.stop();
@@ -507,4 +619,10 @@ export class CandidateRoom {
     this.socket?.close();
     this.socket = null;
   }
+}
+
+/** Whether the computer reports more than one display (Window Management API, Chromium). */
+function displaysReported(): ScreenEvent["displays"] {
+  const extended = (window.screen as Screen & { isExtended?: boolean }).isExtended;
+  return extended === true ? "several" : extended === false ? "one" : "unknown";
 }

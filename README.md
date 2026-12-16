@@ -32,7 +32,12 @@ alternative arrangement, not a penalty.
 | AI descriptions (Claude) | working with `ANTHROPIC_API_KEY`; shown as unavailable without it |
 | Encrypted recording and replay with timeline sync | working (needs ffmpeg); tested |
 | Custom observation categories | working, tested |
-| Browser integrity events, reports, scoring | **not built yet** |
+| Setup checks chosen by HR per interview (full screen, screen sharing, app check, phone companion), each disclosed in the agreement | working; unit-, API- and e2e-tested |
+| Full-screen interview: exits, hidden tab and lost focus reported with durations; neutral "Return to full screen" prompt | working; e2e |
+| Screen sharing to interviewers (live only, not recorded), surface type and multiple displays reported | working; e2e with a synthetic screen |
+| App check desktop helper (`companion/app-check`): reports only apps on a published list, paired with a one-time code | working on macOS, Windows, Linux (CI); CI also builds unsigned one-file binaries; **signing not done yet** |
+| Phone companion (QR link): reports when its page is left and when the phone moves; no camera | working; e2e with an emulated iPhone; not yet tried on real phones |
+| Reports, rubric scoring | **not built yet** |
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the full TODO list.
 

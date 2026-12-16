@@ -17,6 +17,7 @@ from app.api.deps import (
     get_candidate_session,
     require_roles,
 )
+from app.api.routes.companion import CompanionsOut, companions_for
 from app.core.config import get_settings
 from app.core.db import get_db, utcnow
 from app.models import (
@@ -160,6 +161,15 @@ def end_room(
     announce_end(live)
     finish_orphaned(db, live.id)
     return live
+
+
+@router.get("/live/{session_id}/companions", response_model=CompanionsOut)
+def staff_companions(
+    session_id: uuid.UUID, ctx: StaffContext = ANY_STAFF, db: Session = Depends(get_db)
+) -> CompanionsOut:
+    """Current state of the candidate's paired devices (app check, phone companion)."""
+    live = _live(db, ctx, session_id)
+    return companions_for(db, live.id)
 
 
 @router.get("/live/{session_id}/replay", response_model=SessionReplayOut)

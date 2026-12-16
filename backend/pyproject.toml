@@ -14,9 +14,22 @@ dependencies = [
   "email-validator>=2.1",
   "argon2-cffi>=23.1",
   "redis>=5.0",
+  # Recordings: AES-GCM encryption, and duration probing.
+  "cryptography>=43",
+  "av>=12",
 ]
 
 [project.optional-dependencies]
+# Server-side speech-to-text (CANDOR_TRANSCRIPTION_ENABLED). Without it transcription shows
+# as unavailable.
+transcription = [
+  "faster-whisper>=1.1",
+  "numpy>=1.26",
+]
+# AI-written descriptions of measurements (ANTHROPIC_API_KEY). Off unless a key is set.
+ai = [
+  "anthropic>=0.40",
+]
 dev = [
   "pytest>=8.2",
   "httpx>=0.27",

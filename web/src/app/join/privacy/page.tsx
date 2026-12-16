@@ -112,7 +112,7 @@ export default function PrivacyCentre() {
               this interview only. Monitoring runs only while you are in the interview room.
             </p>
             <ul className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-              {body.categories.map((cat) => (
+              {body.categories.filter((cat) => c.decisions[cat.key]).map((cat) => (
                 <li key={cat.key} className="flex gap-2">
                   <span aria-hidden="true" className="text-accent">✓</span>
                   {cat.title}

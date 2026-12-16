@@ -52,6 +52,7 @@ from app.realtime.bus import Subscription, bus
 from app.realtime.rules import Draft, RulesEngine
 from app.schemas.live import (
     EITHER_SCOPE,
+    SERVER_ONLY,
     SIGNAL_MODELS,
     SIGNAL_SCOPE,
     ObservationOut,
@@ -168,12 +169,19 @@ class Runtime:
 
 
 _runtimes: dict[uuid.UUID, Runtime] = {}
+# One rules engine per open room, shared by browser connections and paired devices (which
+# report over plain HTTP and may keep reporting while nobody is connected).
+_session_rules: dict[uuid.UUID, RulesEngine] = {}
+
+
+def rules_for(session_id: uuid.UUID) -> RulesEngine:
+    return _session_rules.setdefault(session_id, RulesEngine())
 
 
 def _runtime(session_id: uuid.UUID, interview_id: uuid.UUID) -> Runtime:
     rt = _runtimes.get(session_id)
     if rt is None:
-        rt = Runtime(session_id, interview_id)
+        rt = Runtime(session_id, interview_id, rules=rules_for(session_id))
         _runtimes[session_id] = rt
         rt.tasks.append(asyncio.create_task(_transcription_worker(rt)))
         rt.tasks.append(asyncio.create_task(_summary_worker(rt)))
@@ -218,6 +226,40 @@ def _store_observations(
         return [ObservationOut.model_validate(r).model_dump(mode="json") for r in rows]
 
     return run
+
+
+async def ingest_server_signal(
+    session_id: uuid.UUID, interview_id: uuid.UUID, t_ms: int, kind: SignalKind, raw: dict[str, Any]
+) -> None:
+    """Store, publish and run the rules on a measurement the server itself created from a
+    paired device's report (app check, phone companion). The caller has already checked the
+    device, the open room and the agreement."""
+    data = SIGNAL_MODELS[kind].model_validate(raw).model_dump(mode="json")
+
+    def store(db: Session) -> None:
+        db.add(SignalSample(session_id=session_id, kind=kind, t_ms=t_ms, data=data))
+        db.commit()
+
+    await in_db(store)
+    event = {"type": "signal", "kind": str(kind), "t_ms": t_ms, "data": data, "audience": "staff"}
+    bus.publish(interview_id, {**event, "session_id": str(session_id)})
+    rt = _runtimes.get(session_id)
+    if rt is not None:
+        rt.remember(t_ms, str(kind), data)
+    drafts = rules_for(session_id).feed(kind, t_ms, data)
+    if drafts:
+        for obs in await in_db(_store_observations(session_id, drafts)):
+            if rt is not None:
+                rt.recent_obs.append((obs["t_ms"], obs["title"]))
+            bus.publish(
+                interview_id,
+                {
+                    "type": "observation",
+                    "observation": obs,
+                    "audience": "staff",
+                    "session_id": str(session_id),
+                },
+            )
 
 
 async def _emit(rt: Runtime, drafts: list[Draft]) -> None:
@@ -510,6 +552,8 @@ class Connection:
             kind = SignalKind(str(msg.get("kind")))
         except ValueError:
             return
+        if kind in SERVER_ONLY:
+            return  # only the server writes these, from a paired device's reports
         scope = SIGNAL_SCOPE[kind]
         # Status reports (e.g. "microphone switched off") belong to whichever observation
         # category they describe; either one being agreed is enough.

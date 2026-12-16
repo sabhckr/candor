@@ -26,7 +26,13 @@ export interface NoticeCategory {
   title: string;
   what: string;
   purpose: string;
+  /** Off unless HR enables it for the interview; then it is part of the agreement. */
+  setup_check?: boolean;
 }
+
+export type SetupCheck = Schemas["SetupChecksIn"]["setup_checks"][number];
+export type Companions = Schemas["CompanionsOut"];
+export type CompanionStatus = Schemas["CompanionStatusOut"];
 
 export interface PrivacySection {
   heading: string;
@@ -38,6 +44,7 @@ export interface NoticeBody {
   title: string;
   summary: string;
   categories: NoticeCategory[];
+  app_check_list?: { version: string; groups: { category: string; apps: string[] }[] };
   never: string[];
   limits: string[];
   access: string;
@@ -77,7 +84,7 @@ function messageFrom(body: unknown, status: number): string {
 
 export async function api<T>(
   path: string,
-  init: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {},
+  init: { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown } = {},
 ): Promise<T> {
   const method = init.method ?? "GET";
   const headers: Record<string, string> = { Accept: "application/json" };

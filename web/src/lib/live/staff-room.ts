@@ -2,11 +2,15 @@
  * video, and the stream of measurements, transcript and observations. Joining loads what
  * happened so far from the replay endpoint, then follows the socket. */
 
-import { api, type Schemas } from "@/lib/api";
+import { api, type Companions, type Schemas } from "@/lib/api";
 import { AudioMeter } from "./audio";
 import { OverlayBuffer } from "./overlay-buffer";
 import type {
   AudioSample,
+  AppsEvent,
+  FocusEvent,
+  PhoneEvent,
+  ScreenEvent,
   Capabilities,
   Category,
   DeviceReport,
@@ -50,6 +54,13 @@ export interface StaffSnapshot {
   gaze: Timed<GazeEvent>[];
   /** Results of the guided gaze checks the candidate chose to run. */
   gazeChecks: Timed<GazeCheck>[];
+  /** Setup checks, when the interview uses them. */
+  focus: Timed<FocusEvent>[];
+  screen: Timed<ScreenEvent>[];
+  apps: Timed<AppsEvent>[];
+  phone: Timed<PhoneEvent>[];
+  /** What the paired app check helper and phone report now (the candidate sees the same). */
+  companions: Companions | null;
   /** Whether this interviewer's own speech timing is measured (needs their microphone). */
   ownTurns: "measuring" | "no-mic" | "not-agreed";
   /** The candidate's video as received here, measured from WebRTC statistics (live only). */
@@ -76,6 +87,11 @@ const empty: StaffSnapshot = {
   turns: [],
   gaze: [],
   gazeChecks: [],
+  focus: [],
+  screen: [],
+  apps: [],
+  phone: [],
+  companions: null,
   ownTurns: "no-mic",
   video: null,
   observations: [],
@@ -97,6 +113,7 @@ export class StaffRoom {
   private stream: MediaStream | null = null;
   private pinger: number | null = null;
   private delayTimer: number | null = null;
+  private companionTimer: number | null = null;
   private meter: AudioMeter | null = null;
   private stopped = false;
 
@@ -153,6 +170,10 @@ export class StaffRoom {
       this.pinger = window.setInterval(() => socket.ping(), 15_000);
       socket.ping();
       this.delayTimer = window.setInterval(() => void this.measureVideoDelay(), 2000);
+      if (welcome.scopes.app_check || welcome.scopes.phone_companion) {
+        void this.loadCompanions();
+        this.companionTimer = window.setInterval(() => void this.loadCompanions(), 5000);
+      }
       await this.startTurns(welcome.scopes);
       await this.loadBacklog();
     } catch (e) {
@@ -195,6 +216,11 @@ export class StaffRoom {
     if (v.fps !== null || v.delayMs !== null) this.set({ video: v });
   }
 
+  private async loadCompanions() {
+    const c = await api<Companions>(`/api/live/${this.sessionId}/companions`).catch(() => null);
+    if (c && !this.stopped) this.set({ companions: c });
+  }
+
   private async loadBacklog() {
     const r = await api<Replay>(`/api/live/${this.sessionId}/replay`);
     this.set((s) => {
@@ -205,6 +231,10 @@ export class StaffRoom {
       let turns = s.turns;
       let gaze = s.gaze;
       let gazeChecks = s.gazeChecks;
+      let focus = s.focus;
+      let screen = s.screen;
+      let apps = s.apps;
+      let phone = s.phone;
       for (const sig of r.signals) {
         const item: Timed<unknown> = { t: sig.t_ms, d: sig.data };
         if (sig.kind === "visual") visual = insertSorted(visual, item as Timed<VisualSample>, MAX_SAMPLES);
@@ -213,6 +243,10 @@ export class StaffRoom {
         else if (sig.kind === "turn") turns = insertSorted(turns, item as Timed<TurnEvent>, MAX_SAMPLES);
         else if (sig.kind === "gaze") gaze = insertSorted(gaze, item as Timed<GazeEvent>, MAX_SAMPLES);
         else if (sig.kind === "gaze_check") gazeChecks = insertSorted(gazeChecks, item as Timed<GazeCheck>, MAX_SAMPLES);
+        else if (sig.kind === "focus") focus = insertSorted(focus, item as Timed<FocusEvent>, MAX_SAMPLES);
+        else if (sig.kind === "screen") screen = insertSorted(screen, item as Timed<ScreenEvent>, MAX_SAMPLES);
+        else if (sig.kind === "apps") apps = insertSorted(apps, item as Timed<AppsEvent>, MAX_SAMPLES);
+        else if (sig.kind === "phone") phone = insertSorted(phone, item as Timed<PhoneEvent>, MAX_SAMPLES);
         else tracking = insertSorted(tracking, item as Timed<TrackingEvent>, MAX_SAMPLES);
       }
       let observations = s.observations;
@@ -228,6 +262,10 @@ export class StaffRoom {
         turns,
         gaze,
         gazeChecks,
+        focus,
+        screen,
+        apps,
+        phone,
         observations,
         transcript,
         categories: r.categories.filter((c) => c.enabled),
@@ -245,6 +283,15 @@ export class StaffRoom {
         else if (m.kind === "turn") this.set((s) => ({ turns: insertSorted(s.turns, { t, d: m.data }, MAX_SAMPLES) }));
         else if (m.kind === "gaze") this.set((s) => ({ gaze: insertSorted(s.gaze, { t, d: m.data }, MAX_SAMPLES) }));
         else if (m.kind === "gaze_check") this.set((s) => ({ gazeChecks: insertSorted(s.gazeChecks, { t, d: m.data }, MAX_SAMPLES) }));
+        else if (m.kind === "focus") this.set((s) => ({ focus: insertSorted(s.focus, { t, d: m.data }, MAX_SAMPLES) }));
+        else if (m.kind === "screen") this.set((s) => ({ screen: insertSorted(s.screen, { t, d: m.data }, MAX_SAMPLES) }));
+        else if (m.kind === "apps") {
+          this.set((s) => ({ apps: insertSorted(s.apps, { t, d: m.data }, MAX_SAMPLES) }));
+          void this.loadCompanions();
+        } else if (m.kind === "phone") {
+          this.set((s) => ({ phone: insertSorted(s.phone, { t, d: m.data }, MAX_SAMPLES) }));
+          void this.loadCompanions();
+        }
         else this.set((s) => ({ tracking: insertSorted(s.tracking, { t, d: m.data }, MAX_SAMPLES) }));
         break;
       }
@@ -304,6 +351,8 @@ export class StaffRoom {
     this.pinger = null;
     if (this.delayTimer !== null) clearInterval(this.delayTimer);
     this.delayTimer = null;
+    if (this.companionTimer !== null) clearInterval(this.companionTimer);
+    this.companionTimer = null;
     this.meter?.stop();
     this.meter = null;
     this.overlay.clear();

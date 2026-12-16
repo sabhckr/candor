@@ -91,7 +91,7 @@ export function ConsentStep({ onDone, renewal = false }: { onDone: () => void; r
         <p className="mt-3 text-lg text-ink-2">{body.summary}</p>
       </div>
 
-      <AgreementText body={body} orgName={notice.org_name} retentionDays={notice.retention_days} />
+      <AgreementText body={body} orgName={notice.org_name} retentionDays={notice.retention_days} required={notice.required_scopes} />
 
       <section aria-labelledby="decide" className="card space-y-4 p-5">
         <h2 id="decide" className="font-display text-2xl">Your decision</h2>

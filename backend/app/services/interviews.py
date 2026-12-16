@@ -23,13 +23,14 @@ from app.models import (
 )
 from app.models.enums import (
     ActorType,
+    ConsentAction,
     InterviewMode,
     InterviewStatus,
     RequestStatus,
 )
 from app.schemas import ConsentStateOut, DeviceCheckIn
 from app.services import audit
-from app.services.notice import CURRENT_SHA256, REQUIRED_SCOPES
+from app.services.notice import CURRENT_SHA256, required_scopes_for
 
 TERMINAL = {InterviewStatus.COMPLETED, InterviewStatus.CANCELLED}
 
@@ -55,20 +56,35 @@ def consent_state(db: Session, interview_id: object) -> ConsentStateOut | None:
         decisions=rec.decisions,
         notice_version=notice.version,
         recorded_at=rec.created_at,
-        is_current=rec.notice_sha256 == CURRENT_SHA256,
+        is_current=_covers(db, rec),
     )
 
 
-def required_accepted(decisions: dict[str, bool]) -> bool:
-    return all(decisions.get(k, False) for k in REQUIRED_SCOPES)
+def required_accepted(decisions: dict[str, bool], setup_checks: list[str] | None) -> bool:
+    return all(decisions.get(k, False) for k in required_scopes_for(setup_checks))
 
 
-def agreement_in_force(rec: ConsentRecord | None) -> bool:
-    """The candidate agreed to the *current* notice. Older agreements don't cover
-    categories added since, so they require re-agreement rather than counting as consent."""
+def agreement_in_force(rec: ConsentRecord | None, interview: Interview) -> bool:
+    """The candidate agreed to the *current* notice, covering every category this interview
+    needs. Older agreements don't cover categories added since, and an agreement given before
+    the hiring team enabled another setup check doesn't cover that check: both require
+    re-agreement rather than counting as consent."""
     return (
-        rec is not None and rec.notice_sha256 == CURRENT_SHA256 and required_accepted(rec.decisions)
+        rec is not None
+        and rec.notice_sha256 == CURRENT_SHA256
+        and required_accepted(rec.decisions, interview.setup_checks)
     )
+
+
+def _covers(db: Session, rec: ConsentRecord) -> bool:
+    """Whether the latest decision still answers the agreement as it stands for the
+    interview: same notice, and (for an agreement) every category now required."""
+    if rec.notice_sha256 != CURRENT_SHA256:
+        return False
+    if rec.action in (ConsentAction.DECLINED, ConsentAction.WITHDRAWN):
+        return True
+    iv = db.get(Interview, rec.interview_id)
+    return iv is not None and required_accepted(rec.decisions, iv.setup_checks)
 
 
 def scope_allowed(db: Session, interview: Interview, scope: str) -> bool:
@@ -76,11 +92,13 @@ def scope_allowed(db: Session, interview: Interview, scope: str) -> bool:
     if interview.mode == InterviewMode.ALTERNATIVE:
         return False
     rec = latest_consent(db, interview.id)
-    if rec is None or not agreement_in_force(rec):
+    if rec is None or not agreement_in_force(rec, interview):
         return False
     if interview.mode == InterviewMode.STANDARD:
         # Video-only interviews carry live media but no observation of any kind.
         return scope in ("live_video", "live_audio")
+    if scope not in required_scopes_for(interview.setup_checks):
+        return False  # a setup check the hiring team did not enable for this interview
     return bool(rec.decisions.get(scope))
 
 
@@ -97,7 +115,7 @@ def device_ready(check: DeviceCheckIn) -> bool:
 def consent_satisfied(db: Session, interview: Interview) -> bool:
     if interview.mode == InterviewMode.ALTERNATIVE:
         return True
-    return agreement_in_force(latest_consent(db, interview.id))
+    return agreement_in_force(latest_consent(db, interview.id), interview)
 
 
 def latest_device_check(db: Session, interview_id: object) -> DeviceCheck | None:
@@ -122,7 +140,7 @@ def refresh_status(db: Session, interview: Interview) -> None:
         interview.mode != InterviewMode.ALTERNATIVE
         and rec is not None
         and rec.notice_sha256 == CURRENT_SHA256
-        and not required_accepted(rec.decisions)
+        and rec.action in (ConsentAction.DECLINED, ConsentAction.WITHDRAWN)
     ):
         interview.status = InterviewStatus.CONSENT_DECLINED
         return

@@ -6,7 +6,7 @@ COPY pyproject.toml ./
 COPY app ./app
 COPY migrations ./migrations
 COPY alembic.ini ./
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir ".[transcription,ai]"
 USER candor
 EXPOSE 8000
 # Migrations run as a separate one-shot step (see docker-compose.yml), not on every boot.

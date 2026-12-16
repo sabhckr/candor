@@ -404,6 +404,60 @@ class Overlay(Strict):
     eyes_reason: str | None = Field(default=None, max_length=120)
 
 
+# ------------------------------------------------------------------ setup checks
+
+
+class FocusEvent(Strict):
+    """The interview window's state, sent when it changes and every few seconds while it is
+    not normal. Says nothing about what else was on screen."""
+
+    # None when the interview does not use full screen or the browser can't do it.
+    fullscreen: bool | None
+    visible: bool  # the interview tab is the one shown (document.visibilityState)
+    focused: bool  # the interview window has keyboard focus
+    cause: Literal[
+        "fullscreen_exit", "fullscreen_enter", "hidden", "visible", "blur", "focus", "state"
+    ]
+
+
+class ScreenEvent(Strict):
+    """Screen sharing state. The shared video goes to interviewers live and is not stored."""
+
+    state: Literal["sharing", "stopped", "declined", "unsupported"]
+    # What the candidate picked in the browser's share dialog.
+    surface: Literal["monitor", "window", "browser", "unknown"] | None = None
+    # Whether the computer reports more than one display (Window Management API).
+    displays: Literal["one", "several", "unknown"] = "unknown"
+
+
+class AppMatch(Strict):
+    id: str = Field(max_length=40)
+    name: str = Field(max_length=80)
+    category: Literal["remote_control", "virtual_camera", "streaming", "ai_assistant"]
+
+
+class AppsEvent(Strict):
+    """Created by the server from the paired app-check helper's reports. Only apps on the
+    published list are ever named."""
+
+    state: Literal["connected", "report", "stopped", "lost"]
+    os: Literal["macOS", "Windows", "Linux", "other"] | None = None
+    running: list[AppMatch] = Field(default_factory=list, max_length=40)
+    started: list[str] = Field(default_factory=list, max_length=40)
+    closed: list[str] = Field(default_factory=list, max_length=40)
+    # Seconds since the previous report, when reports stopped ("lost").
+    silent_s: int | None = Field(default=None, ge=0, le=86_400)
+
+
+class PhoneEvent(Strict):
+    """Created by the server from the phone companion page's reports."""
+
+    state: Literal["connected", "hidden", "visible", "moved", "lost", "closed"]
+    # Peak acceleration without gravity, m/s², for "moved".
+    motion: float | None = Field(default=None, ge=0, le=200)
+    silent_s: int | None = Field(default=None, ge=0, le=86_400)
+
+
 SIGNAL_MODELS: dict[SignalKind, type[Strict]] = {
     SignalKind.VISUAL: VisualSample,
     SignalKind.AUDIO: AudioSample,
@@ -412,6 +466,10 @@ SIGNAL_MODELS: dict[SignalKind, type[Strict]] = {
     SignalKind.TURN: TurnEvent,
     SignalKind.GAZE: GazeEvent,
     SignalKind.GAZE_CHECK: GazeCheck,
+    SignalKind.FOCUS: FocusEvent,
+    SignalKind.SCREEN: ScreenEvent,
+    SignalKind.APPS: AppsEvent,
+    SignalKind.PHONE: PhoneEvent,
 }
 # Which agreement category each kind of measurement needs.
 SIGNAL_SCOPE: dict[SignalKind, str] = {
@@ -422,7 +480,13 @@ SIGNAL_SCOPE: dict[SignalKind, str] = {
     SignalKind.TURN: "audio_observation",
     SignalKind.GAZE: "visual_observation",
     SignalKind.GAZE_CHECK: "visual_observation",
+    SignalKind.FOCUS: "fullscreen",
+    SignalKind.SCREEN: "screen_share",
+    SignalKind.APPS: "app_check",
+    SignalKind.PHONE: "phone_companion",
 }
+# Created only by the server from a paired device's reports, never accepted from a browser.
+SERVER_ONLY: frozenset[SignalKind] = frozenset({SignalKind.APPS, SignalKind.PHONE})
 # Status reports describe whichever observation category they concern: either is enough.
 EITHER_SCOPE: frozenset[SignalKind] = frozenset({SignalKind.TRACKING, SignalKind.DEVICE})
 

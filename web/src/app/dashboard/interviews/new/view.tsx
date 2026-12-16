@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button, cx, ErrorText, MODE_LABEL } from "@/components/ui";
-import { api, type Candidate, type InterviewMode, type InterviewSummary, type Job, type Staff } from "@/lib/api";
+import { SetupChecksPicker } from "@/components/setup-checks-picker";
+import { api, type Candidate, type InterviewMode, type InterviewSummary, type Job, type SetupCheck, type Staff } from "@/lib/api";
 import { canManageHiring, useStaffSession } from "@/lib/staff-session";
 
 const MODES: { value: InterviewMode; help: string }[] = [
@@ -34,6 +35,7 @@ export function NewInterviewPage() {
   const [duration, setDuration] = useState(45);
   const [mode, setMode] = useState<InterviewMode>("monitored");
   const [interviewers, setInterviewers] = useState<string[]>([]);
+  const [checks, setChecks] = useState<SetupCheck[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -80,6 +82,7 @@ export function NewInterviewPage() {
           duration_minutes: duration,
           mode,
           interviewer_ids: interviewers,
+          setup_checks: mode === "monitored" ? checks : [],
         },
       });
       router.push(`/dashboard/interviews/${iv.id}`);
@@ -155,6 +158,17 @@ export function NewInterviewPage() {
               ))}
             </div>
           </fieldset>
+
+          {mode === "monitored" && (
+            <fieldset>
+              <legend className="label">Setup checks <span className="font-normal text-muted">(optional)</span></legend>
+              <p className="mb-2 text-sm text-muted">
+                Off by default. Each one you turn on is added to the candidate’s monitoring
+                agreement and produces events with durations, never a judgement.
+              </p>
+              <SetupChecksPicker value={checks} onChange={setChecks} />
+            </fieldset>
+          )}
 
           <fieldset>
             <legend className="label">Interviewers</legend>

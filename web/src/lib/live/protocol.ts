@@ -205,6 +205,42 @@ export interface TrackingEvent {
   reason?: string | null;
 }
 
+/** Setup checks (see backend schemas/live.py). Facts about the interview window and paired
+ * devices, never about what the candidate did or meant. */
+export interface FocusEvent {
+  fullscreen: boolean | null;
+  visible: boolean;
+  focused: boolean;
+  cause: "fullscreen_exit" | "fullscreen_enter" | "hidden" | "visible" | "blur" | "focus" | "state";
+}
+
+export interface ScreenEvent {
+  state: "sharing" | "stopped" | "declined" | "unsupported";
+  surface?: "monitor" | "window" | "browser" | "unknown" | null;
+  displays?: "one" | "several" | "unknown";
+}
+
+export interface AppMatch {
+  id: string;
+  name: string;
+  category: "remote_control" | "virtual_camera" | "streaming" | "ai_assistant";
+}
+
+export interface AppsEvent {
+  state: "connected" | "report" | "stopped" | "lost";
+  os?: "macOS" | "Windows" | "Linux" | "other" | null;
+  running: AppMatch[];
+  started: string[];
+  closed: string[];
+  silent_s?: number | null;
+}
+
+export interface PhoneEvent {
+  state: "connected" | "hidden" | "visible" | "moved" | "lost" | "closed";
+  motion?: number | null;
+  silent_s?: number | null;
+}
+
 export type Scopes = Record<string, boolean>;
 export interface PeerInfo {
   id: string;
@@ -244,6 +280,10 @@ export type ServerMessage =
   | { type: "signal"; kind: "turn"; t_ms: number; data: TurnEvent }
   | { type: "signal"; kind: "gaze"; t_ms: number; data: GazeEvent }
   | { type: "signal"; kind: "gaze_check"; t_ms: number; data: GazeCheck }
+  | { type: "signal"; kind: "focus"; t_ms: number; data: FocusEvent }
+  | { type: "signal"; kind: "screen"; t_ms: number; data: ScreenEvent }
+  | { type: "signal"; kind: "apps"; t_ms: number; data: AppsEvent }
+  | { type: "signal"; kind: "phone"; t_ms: number; data: PhoneEvent }
   | { type: "overlay"; t_ms: number; data: Overlay }
   | { type: "observation"; observation: Observation }
   | { type: "observation_updated"; observation: Observation }
@@ -268,4 +308,8 @@ export const SCOPE_LABEL: Record<string, string> = {
   audio_observation: "Audio observation",
   ai_descriptions: "AI summaries",
   session_recording: "Recording",
+  fullscreen: "Full screen",
+  screen_share: "Screen sharing",
+  app_check: "App check",
+  phone_companion: "Phone companion",
 };
