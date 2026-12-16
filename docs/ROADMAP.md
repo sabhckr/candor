@@ -101,10 +101,11 @@ or a recorded manual check; anything else is marked.
   from the published app list, `--preview` shows what it would send; CI on three OSes
 - ✅ Phone companion page: page left / back, picked up or moved; no camera, mic or location;
   token kept in the URL fragment
-- 🔜 Signed installers for the helper (macOS notarised app, Windows MSI) so candidates
-  don't need Python
+- ✅ Unsigned one-file helper binaries for Linux, macOS and Windows built in CI (PyInstaller)
+- 🔜 Sign them (Apple Developer ID + notarisation, Windows code signing) and offer them in
+  the interview room instead of the script
 - 🔜 Real-phone check (iOS Safari motion permission, Android Chrome, screen lock timing)
-- 🔜 Stored "phone page closed" state (closing the page shows as "stopped responding" today)
+- ✅ Closing the phone page is reported as closed (`pagehide`), separately from going quiet
 - ⬜ Large-paste events from Candor's own answer fields
 
 ## Phase 6: reporting ⬜

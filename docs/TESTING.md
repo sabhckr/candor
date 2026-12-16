@@ -19,7 +19,7 @@ database must be dedicated to tests.
 | `tests/test_candidate_flow.py` | invitation links, notice integrity, opt-in consent, device-check readiness, decline → alternative, accommodations, privacy centre, cancellation, cookie separation |
 | `tests/test_audit_and_ops.py` | audit chain + tamper detection, append-only triggers, security headers, production config guards (incl. recording key) |
 | `tests/test_live.py` | room lifecycle, socket security (Origin, CSRF hello, assignment, closed rooms), measurement ingest and strict schemas, rules → feed, video-only mode stores nothing, withdrawal mid-interview, transcription (fake engine), notes and reviews (judgmental notes refused), categories and guardrail, encrypted recording round trip with ffmpeg |
-| `tests/test_setup_checks.py` | setup checks off by default, ordering, agreement scopes and re-agreement, locked while the room is open, full-screen and screen events with scope checks, app-check pairing/reports/expiry/unpairing, phone events and throttling, watchdog lost/reconnect, 410 after end or withdrawal, guardrail over every setup-check text |
+| `tests/test_setup_checks.py` | setup checks off by default, ordering, agreement scopes and re-agreement, locked while the room is open, full-screen and screen events with scope checks, app-check pairing/reports/expiry/unpairing, phone events and throttling, a closed phone page reported once and reopened, watchdog lost/reconnect, 410 after end or withdrawal, guardrail over every setup-check text |
 | `tests/test_app_check_helper.py` | the real helper script: name normalising, `ps`/`tasklist`/`/proc` parsing, list matching, https rule, a full run against the API until the room ends, Ctrl+C sends a final report, `--preview` sends nothing, the downloadable copy matches the source |
 | `tests/test_live_rules.py` | rule thresholds and wording, needs-verification patterns, guardrail on rule and AI text, AI input is numbers + transcript only |
 
@@ -78,7 +78,7 @@ the replay opens. Set `E2E_SCREENSHOTS=<dir>` to save screenshots of both rooms.
 candidate sees them in the agreement; *Join* opens full screen and leaving it is reported
 with its duration; a synthetic entire-screen share reaches HR and stops; the real helper is
 started with `python3` using the code from the room, reports, and is stopped with Ctrl+C;
-an emulated iPhone opens the companion link, leaves the page and comes back; the feed and
+an emulated iPhone opens the companion link, leaves the page and comes back, then is reloaded (reported as closed, then connected again); the feed and
 panel contain no judgement words; the replay shows the panel. Needs `python3` on the path.
 
 Expected console noise: MediaPipe prints `INFO: Created TensorFlow Lite XNNPACK delegate`

@@ -142,6 +142,11 @@ test("setup checks: full screen, screen sharing, app check helper and phone comp
   await phone.waitForTimeout(2500);
   await setVisibility("visible");
   await expect(feed.getByText(/^Phone companion page left for \d+ s$/)).toBeVisible({ timeout: 15_000 });
+  // Reloading closes the page (reported as closed) and opens it again from the same tab.
+  await phone.reload();
+  await expect(feed.getByText("Phone companion closed")).toBeVisible({ timeout: 15_000 });
+  await expect(phone.getByText(/Connected to your interview with/)).toBeVisible({ timeout: 15_000 });
+  await expect(feed.getByText("Phone companion connected")).toHaveCount(2, { timeout: 15_000 });
   if (shots) {
     await phone.screenshot({ path: `${shots}/phone-companion.png` });
     await hr.screenshot({ path: `${shots}/hr-setup-panel-after.png`, fullPage: true });

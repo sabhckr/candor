@@ -104,10 +104,17 @@ export default function CompanionPage() {
       }
     };
     document.addEventListener("visibilitychange", onVis);
+    // Closing the tab or leaving the page. Not when the phone only keeps it in memory
+    // (persisted): that comes back as "visible".
+    const onHide = (e: PageTransitionEvent) => {
+      if (!e.persisted) void report("closed");
+    };
+    window.addEventListener("pagehide", onHide);
     return () => {
       stopped = true;
       clearInterval(beat);
       document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pagehide", onHide);
       void lock?.release().catch(() => undefined);
     };
   }, []);
@@ -187,7 +194,7 @@ export default function CompanionPage() {
           </dl>
           <p className="text-xs text-muted">
             Not used: camera, microphone, location, contacts, photos or other apps. Closing this
-            page stops it; your interviewers then see that the phone stopped responding.
+            page stops it; your interviewers then see that it was closed.
           </p>
         </>
       )}

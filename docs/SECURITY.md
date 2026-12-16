@@ -128,8 +128,8 @@ Status: ✅ implemented and tested · 🟡 partial · 🔜 planned (phase).
 * A determined candidate can defeat any setup check (rename a process, use a second
   computer, leave the phone page open in a drawer). Candor surfaces events for
   conversation, not verdicts.
-* The app check helper is a Python script until signed installers exist; candidates must
-  trust the download. It is short, stdlib-only and readable, and `--preview` shows exactly
+* The app check helper is offered as a Python script until signed binaries exist (CI builds
+  unsigned ones); candidates must trust the download. It is short, stdlib-only and readable, and `--preview` shows exactly
   what it would send.
 * Invitation links are bearer tokens until identity verification lands (Phase 3b).
 * Measurements are computed in the candidate's browser and can be altered by a determined

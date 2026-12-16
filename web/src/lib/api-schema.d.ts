@@ -1215,6 +1215,8 @@ export interface components {
             running?: components["schemas"]["AppMatchOut"][];
             /** Visible */
             visible?: boolean | null;
+            /** Closed */
+            closed?: boolean | null;
         };
         /** CompanionsOut */
         CompanionsOut: {
@@ -1776,7 +1778,7 @@ export interface components {
              * Event
              * @enum {string}
              */
-            event: "open" | "heartbeat" | "hidden" | "visible" | "moved";
+            event: "open" | "heartbeat" | "hidden" | "visible" | "moved" | "closed";
             /** Motion */
             motion?: number | null;
         };

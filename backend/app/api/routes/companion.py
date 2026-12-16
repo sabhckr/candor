@@ -88,6 +88,8 @@ class CompanionStatusOut(BaseModel):
     running: list[AppMatchOut] = Field(default_factory=list)
     # Phone: whether the companion page is the one shown on the phone.
     visible: bool | None = None
+    # Phone: the page said it was being closed (as opposed to going quiet).
+    closed: bool | None = None
 
 
 class CompanionsOut(BaseModel):
@@ -122,7 +124,9 @@ class HelperReportIn(BaseModel):
 
 class PhoneEventIn(BaseModel):
     token: str = Field(min_length=20, max_length=100)
-    event: Literal["open", "heartbeat", "hidden", "visible", "moved"]
+    # "closed": the page is being closed or navigated away from (pagehide). Not sent when
+    # the phone only suspends it; that arrives as "hidden".
+    event: Literal["open", "heartbeat", "hidden", "visible", "moved", "closed"]
     motion: float | None = Field(default=None, ge=0, le=200)
 
 
@@ -265,6 +269,8 @@ def _status(dev: CompanionDevice | None, lost_after: int) -> CompanionStatusOut 
     connected = dev.paired_at is not None and since is not None and since <= lost_after
     if dev.kind == "phone" and state.get("visible") is False:
         connected = dev.paired_at is not None and not state.get("lost", False)
+    if state.get("closed"):
+        connected = False
     return CompanionStatusOut(
         paired=dev.paired_at is not None,
         connected=connected,
@@ -272,6 +278,7 @@ def _status(dev: CompanionDevice | None, lost_after: int) -> CompanionStatusOut 
         platform=(dev.info or {}).get("os") or (dev.info or {}).get("platform"),
         running=[AppMatchOut(**m) for m in _matches(state.get("apps", []))],
         visible=state.get("visible") if dev.kind == "phone" else None,
+        closed=bool(state.get("closed")) if dev.kind == "phone" else None,
     )
 
 
@@ -437,15 +444,25 @@ async def phone_event(body: PhoneEventIn, request: Request) -> PhoneEventOut:
         state = dict(dev.state or {})
         events: list[dict[str, Any]] = []
         now = utcnow()
-        if dev.paired_at is None:
+        if body.event == "closed":
+            # Once: a closed page that is already reported as gone adds nothing.
+            if dev.paired_at is not None and not state.get("lost"):
+                state.update(lost=True, closed=True)
+                events.append({"state": "closed"})
+        elif dev.paired_at is None:
             dev.paired_at = now
             dev.info = {"platform": _platform(platform)}
             state = {"visible": True}
             events.append({"state": "connected"})
         elif state.get("lost"):
+            # Back after going quiet or being closed (e.g. the page was reloaded).
             state.pop("lost", None)
+            state.pop("closed", None)
+            state["visible"] = True
             events.append({"state": "connected"})
-        if body.event == "hidden" and state.get("visible", True):
+        if body.event == "closed":
+            pass  # handled above
+        elif body.event == "hidden" and state.get("visible", True):
             state["visible"] = False
             events.append({"state": "hidden"})
         elif body.event in ("visible", "open", "heartbeat") and state.get("visible") is False:

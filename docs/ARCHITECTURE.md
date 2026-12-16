@@ -221,7 +221,7 @@ and an allowed `Origin`.
 | `GET /api/candidate/live/companions` · `GET /api/live/{sid}/companions` | candidate / staff | the same status of paired devices to both sides |
 | `GET /api/companion/app-list` | public | the published app list the helper matches against |
 | `POST /api/companion/app-check/pair` · `POST /api/companion/app-check/report` | helper | pair with the code; report listed app ids every 5 s |
-| `POST /api/companion/phone/event` | phone page | open, heartbeat, hidden, visible, moved |
+| `POST /api/companion/phone/event` | phone page | open, heartbeat, hidden, visible, moved, closed |
 
 ### Planned
 
@@ -348,7 +348,7 @@ they can't change while the room is open.
 | Full screen | Fullscreen API, requested in the *Join* click; `visibilitychange`, `blur` | left full screen / tab hidden / out of focus, with durations (changes under 1 s ignored) | can't see what the candidate switched to; some OSes and assistive tech leave full screen on their own |
 | Screen sharing | `getDisplayMedia`, sent as a second WebRTC track to interviewers | started (entire screen / window / tab), stopped, declined; more than one display (`screen.isExtended`) | live only, never recorded; only what the candidate chose to share |
 | App check | desktop helper (`companion/app-check`), stdlib Python, paired by a one-time code | ids of **listed** apps running (remote control, virtual camera, streaming, AI assistant); start/stop; lost connection | sees only process names it matches against the published list; nothing else leaves the computer; easy to stop, and stopping is shown |
-| Phone companion | a web page opened from a QR code, kept open on the desk | page left / back (other app, screen locked), picked up or moved, stopped responding | no camera, microphone or location; can't see what else the phone does |
+| Phone companion | a web page opened from a QR code, kept open on the desk | page left / back (other app, screen locked), picked up or moved, closed, stopped responding | no camera, microphone or location; can't see what else the phone does |
 
 App and phone events are created on the server from the companion endpoints
 (`ingest_server_signal`), so the candidate's browser can't send them over the WebSocket.
@@ -387,6 +387,6 @@ See [ROADMAP.md](ROADMAP.md) for the living TODO list. Summary:
 | 2 | Auth, orgs, roles, jobs/rubrics, candidates, invitations, consolidated agreement, accommodations, audit | **done**; 2b: data-request fulfilment, retention jobs, password reset |
 | 3 | Live room: P2P video, WebSocket hub, notes, end/withdraw, encrypted recording | **done**; 3b: TURN in compose, SFU for panels, identity check |
 | 4 | On-device face/gaze/hands/posture/audio, transcription, rules, AI descriptions, synchronised timeline and replay | **done (first version)** |
-| 5 | Setup checks: full screen, screen sharing, app check helper, phone companion | **done (first version)**; signed helper installers next |
+| 5 | Setup checks: full screen, screen sharing, app check helper, phone companion | **done (first version)**; signed helper binaries next |
 | 6 | Rubric scoring, competency evidence, reports, PDF export, comparisons | |
 | 7 | Hardening: CSP nonces, pen test, load test, accessibility audit, deployment | ongoing |

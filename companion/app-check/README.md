@@ -44,7 +44,23 @@ it at any time; interviewers then see "App check stopped by the candidate".
 
 Names are compared without path or `.exe`, case-insensitive.
 
+## Standalone binaries
+
+CI builds a one-file binary for Linux, macOS and Windows with PyInstaller (job
+`app-check-binaries`, uploaded as workflow artifacts), so candidates don't need Python.
+To build one yourself:
+
+```bash
+cd companion/app-check
+python3 -m venv .build && .build/bin/pip install -r requirements-build.txt
+.build/bin/pyinstaller --onefile --name candor-app-check candor_app_check.py
+./dist/candor-app-check --version
+```
+
 ## Not done yet
 
-Signed installers (macOS notarised app, Windows signed `.exe`) so candidates don't need
-Python. Until then the helper is a single readable script.
+* **Signing.** The binaries are unsigned, so macOS Gatekeeper and Windows SmartScreen warn
+  before they run. Signing needs the organisation's Apple Developer ID (plus notarisation)
+  and a Windows code-signing certificate, added to CI as secrets.
+* **Offering the binaries in the interview room.** The room still offers the readable
+  script; once signed builds exist they should be published and linked per system.

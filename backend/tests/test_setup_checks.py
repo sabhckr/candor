@@ -455,6 +455,37 @@ def test_phone_companion_reports_page_left_and_moves(client, org_setup, db, cloc
     assert status["paired"] and status["visible"] is True and status["platform"] == "iPhone"
 
 
+def test_a_closed_phone_page_is_reported_as_closed_once(client, org_setup, db, clock):
+    room = checked_room(client, ["phone_companion"])
+    sid = room.open()
+    token = phone_link(room)
+    clock.ms = 1000
+    phone(client, token, "open")
+    clock.ms = 5000
+    assert phone(client, token, "closed").status_code == 200
+    phone(client, token, "closed")  # a second pagehide adds nothing
+
+    status = client.get("/api/candidate/live/companions").json()["phone"]
+    assert status["closed"] is True and status["connected"] is False
+    # Already reported as gone: the watchdog has nothing to add later.
+    dev = db.scalar(select(CompanionDevice).where(CompanionDevice.kind == "phone"))
+    assert dev is not None
+    dev.last_seen_at = utcnow() - timedelta(seconds=companion.PHONE_LOST_AFTER_S + 5)
+    db.commit()
+    clock.ms = 100_000
+    assert client.portal.call(companion.sweep_once) == 0
+
+    clock.ms = 120_000
+    phone(client, token, "open")  # the candidate opened the page again
+    status = client.get("/api/candidate/live/companions").json()["phone"]
+    assert status["closed"] is False and status["connected"] is True
+    assert titles(db, sid) == [
+        "Phone companion connected",
+        "Phone companion closed",
+        "Phone companion connected",
+    ]
+
+
 def test_phone_link_expires_before_it_is_opened(client, org_setup, db, clock):
     room = checked_room(client, ["phone_companion"])
     room.open()

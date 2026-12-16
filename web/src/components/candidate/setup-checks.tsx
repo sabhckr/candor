@@ -211,7 +211,7 @@ function PhoneCheck({ status, live }: { status: Companions["phone"] | null; live
     <Check
       title="Phone companion"
       status={
-        !status ? <Badge tone="neutral">not linked</Badge> : !paired ? <Badge tone="neutral">waiting for your phone</Badge> : !status.connected ? <Badge tone="neutral">not responding</Badge> : status.visible === false ? <Badge tone="neutral">page not open on the phone</Badge> : <Badge tone="ok">open on your phone</Badge>
+        !status ? <Badge tone="neutral">not linked</Badge> : !paired ? <Badge tone="neutral">waiting for your phone</Badge> : !status.connected ? <Badge tone="neutral">{status.closed ? "page closed on your phone" : "not responding"}</Badge> : status.visible === false ? <Badge tone="neutral">page not open on the phone</Badge> : <Badge tone="ok">open on your phone</Badge>
       }
     >
       <p className="text-xs text-ink-2">

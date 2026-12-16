@@ -1,0 +1,2 @@
+# Only for building standalone binaries; the helper itself uses the standard library.
+pyinstaller==6.22.3

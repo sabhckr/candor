@@ -115,7 +115,7 @@ export function SetupChecksPanel({ v }: { v: SetupView }) {
               ? !phone
                 ? "Not linked yet"
                 : !phone.connected
-                  ? "Not responding"
+                  ? phone.closed ? "Companion page closed" : "Not responding"
                   : phone.visible === false
                     ? "Companion page left (another app opened or the screen locked)"
                     : `Companion page open${phone.platform ? ` (${phone.platform})` : ""}`
