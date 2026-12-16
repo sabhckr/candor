@@ -104,3 +104,8 @@ Details, including the PostgreSQL run and what each suite covers, are in
 * A normal website cannot see other tabs or applications, block extensions, or scan
   devices. Candor does not claim to.
 * `docker-compose.yml` and the Dockerfiles have not been run yet.
+
+## Contributors
+
+* [Ishak Hasan Sabbir](https://github.com/sabhckr)
+* [Asiful Mowla](https://github.com/Thunder5316R)
