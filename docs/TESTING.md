@@ -23,6 +23,8 @@ database must be dedicated to tests.
 | `tests/test_app_check_helper.py` | the real helper script: name normalising, `ps`/`tasklist`/`/proc` parsing, list matching, https rule, a full run against the API until the room ends, Ctrl+C sends a final report, `--preview` sends nothing, the downloadable copy matches the source |
 | `tests/test_live_rules.py` | rule thresholds and wording, needs-verification patterns, guardrail on rule and AI text, AI input is numbers + transcript only |
 | `tests/test_exams.py` | question bank: one correct option, validation, versions kept on edit, archive never deletes, immutable versions (PostgreSQL trigger); CSV import preview, per-row errors, all-or-nothing confirm, size and row limits; exams: 30-question build, totals, pinned versions, per-topic selection, safeguard validation, archive; HR-only access, CSRF, organisation isolation |
+| `tests/test_exam_sittings.py` | candidate CSV; emailed links through the job queue, retries, bounces; expired, revoked and replaced links; one sitting per link; the state machine and its audit trail; nothing accepted before consent; exact safeguard list in the consent record; decline and reconsider; re-agreement when safeguards change; approval links single-use, expiring, superseded, rate-limited and bound to their candidate; identity photo encrypted and reviewed; HR exceptions with a mandatory reason; server clock and deadline; no correct answers in any candidate schema; idempotent autosave and refresh; candidate isolation; submit stops all monitoring; screen-share refusal, pause, allowance and resume; events stored once and in order; lost and restored connections; sockets; snapshots rate-limited and encrypted; 7-day deletion of files and rows; role and organisation checks on board, evidence and exports; board statuses; marking rules; report; decision only by a person; exports |
+| `tests/test_exam_wording.py` | every exam label, status and email passes the wording guardrail; emails name the organisation and never ask for a password; the agreement lists only what is switched on and claims nothing a browser cannot do |
 
 ## Frontend
 
@@ -47,7 +49,7 @@ a tracker that measures the eyes separately from the head passes A–D; eye angl
 the eye angle fails A, B and C and gets no gain; a direction invented during blinks fails D;
 no data gives no verdict. The live-room e2e runs the whole check on the synthetic camera
 (no face) and expects "not enough data" for every test, never a pass or fail.
-`tests/unit/exams.test.ts` covers exam totals (fixed and per-topic), topics with too few questions, and that a draft sends switched-off settings as off. `tests/unit/setup.test.ts` covers full-screen/tab/focus tallies, screen, app and phone state at a time (live and replay); `tests/unit/qr.test.ts` checks the in-house QR encoder (size by version, finder patterns, determinism, the version-10 limit, the SVG path); its output was also decoded with macOS CoreImage during development. `tests/unit/scheduler.test.ts` covers the frame scheduler's priorities and
+`tests/unit/exam-runtime.test.ts` covers the answer queue (sent once, retried with the same id, newer choice replaces a waiting one, stops when the exam stops), the countdown (follows the server, ignores the computer's date, does not move while paused) and the event reporter (batching, same ids on retry, counted blocked attempts, silent after the end). `tests/unit/exams.test.ts` covers exam totals (fixed and per-topic), topics with too few questions, and that a draft sends switched-off settings as off. `tests/unit/setup.test.ts` covers full-screen/tab/focus tallies, screen, app and phone state at a time (live and replay); `tests/unit/qr.test.ts` checks the in-house QR encoder (size by version, finder patterns, determinism, the version-10 limit, the SVG path); its output was also decoded with macOS CoreImage during development. `tests/unit/scheduler.test.ts` covers the frame scheduler's priorities and
 minimum rates.
 
 API types are generated from the backend's OpenAPI (`npm run gen:api`), so contract
@@ -97,3 +99,18 @@ to stderr, which Chrome shows as a console error.
   lock, Wake Lock).
 * The helper on real Windows and Linux desktops with the listed apps running.
 * Screen-reader pass (VoiceOver, NVDA) over the candidate flow.
+
+## Written exams: what has not been run
+
+`e2e/exam.spec.ts` (the candidate journey in a browser, including "nothing sent before
+Start" and "nothing sent after the end") was written without a browser available and has
+**not been run**. Run it and fix it before relying on it. The Phase 8 backend tests have
+run on SQLite only; run them once with `CANDOR_TEST_DATABASE_URL` set, which also tests the
+two new append-only triggers and the job queue's row locks.
+
+Load test (never against production; raise the per-address rate limits for the run):
+
+```bash
+CANDOR_LOAD_PASSWORD=… python backend/scripts/load_exam.py --base http://127.0.0.1:8000 \
+    --origin http://localhost:3100 --email hr@sample.candor.test --candidates 50
+```

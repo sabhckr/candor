@@ -16,6 +16,12 @@ phone companion). The hiring team chooses them per interview; the candidate sees
 to the base categories plus exactly the checks enabled for their interview. Enabling a check
 after the candidate agreed means the agreement no longer covers the interview until they
 agree again.
+
+2026-12.5 adds written exams. An exam sitting uses its own categories (marked "exam"): the
+activity record always, plus exactly the safeguards the hiring team switched on for that
+exam. None of the interview categories (video call, audio, transcript, AI summaries) apply
+to an exam. The app list gains optional system-monitor entries used only when an exam's
+settings include them.
 """
 
 from __future__ import annotations
@@ -32,7 +38,7 @@ from app.models import MonitoringNotice
 from app.schemas import NoticeOut
 from app.services.app_list import APP_LIST_VERSION, agreement_summary
 
-CURRENT_VERSION = "2026-12.4"
+CURRENT_VERSION = "2026-12.5"
 
 NOTICE_BODY: dict[str, Any] = {
     "format": "consolidated",
@@ -150,6 +156,128 @@ NOTICE_BODY: dict[str, Any] = {
             "camera, microphone, location, contacts or other apps.",
             "purpose": "So interviewers know whether the phone stayed on the companion page.",
         },
+        {
+            "key": "exam_activity",
+            "exam": True,
+            "title": "Exam activity record",
+            "what": "Your answers and when you chose or changed them, when each question was "
+            "open, when you started and submitted, and when your connection to the exam "
+            "dropped and came back. The exam clock is kept by the server.",
+            "purpose": "To mark the exam, to keep your answers safe if your connection "
+            "drops, and to give reviewers a factual timeline of the sitting.",
+        },
+        {
+            "key": "exam_email_approval",
+            "exam": True,
+            "title": "Email approval",
+            "what": "Before the exam unlocks, a one-time link is sent to the email address "
+            "the hiring team holds for you, and you confirm from it. Candor never asks for "
+            "your email password or for access to your mailbox.",
+            "purpose": "To check that the person starting the exam can read that inbox.",
+        },
+        {
+            "key": "exam_identity",
+            "exam": True,
+            "title": "Identity photo",
+            "what": "One photo, taken when you press the button, of you holding a photo ID "
+            "next to your face. You may cover the ID number. A person at the hiring "
+            "organisation compares the two; there is no automatic face matching. The photo "
+            "is encrypted and deleted after 7 days.",
+            "purpose": "So a person can check that the invited candidate is taking the exam.",
+        },
+        {
+            "key": "exam_fullscreen",
+            "exam": True,
+            "title": "Full-screen exam",
+            "what": "The exam runs in full screen. Your browser notes when the exam leaves "
+            "full screen, when its tab is hidden and when its window loses focus, with the "
+            "time each lasted. Nothing about what you switched to is seen or sent.",
+            "purpose": "So reviewers know when the exam page was not in front. You are "
+            "shown a button to return to full screen; nothing else happens.",
+        },
+        {
+            "key": "exam_screen_share",
+            "exam": True,
+            "title": "Screen sharing during the exam",
+            "what": "You share your entire screen through your browser's own permission "
+            "window and keep it shared for the exam. An examiner may watch it live at any "
+            "time during the exam. It is not recorded. Candor notes when sharing starts and "
+            "stops and whether a whole screen was shared. If sharing stops, the exam pauses "
+            "until you share again.",
+            "purpose": "So an examiner can see your screen, as they could in an exam room.",
+        },
+        {
+            "key": "exam_copy_block",
+            "exam": True,
+            "title": "Copy and paste blocked in the exam",
+            "what": "Inside the exam page, copying, cutting, pasting, dragging text and the "
+            "right-click menu are switched off, and each attempt is counted with its time. "
+            "What is on your clipboard is never read.",
+            "purpose": "To keep the questions inside the exam.",
+        },
+        {
+            "key": "exam_watermark",
+            "exam": True,
+            "title": "Watermark",
+            "what": "Your name and a short session code are shown faintly over the questions.",
+            "purpose": "So a photo or screenshot of a question can be traced to a sitting.",
+        },
+        {
+            "key": "exam_app_check",
+            "exam": True,
+            "title": "App check during the exam",
+            "what": "A small Candor helper you run on your computer compares the names of "
+            "running programs with the apps listed for your exam (shown below) and sends "
+            "only which of those are running, when they start and when they close. It never "
+            "sends the full list of your programs, your files, your screen or your "
+            "keystrokes, and it never opens, closes or controls any program. You start it "
+            "yourself and can close it at any time; reviewers see that it stopped.",
+            "purpose": "So reviewers know whether a listed app was running. A running app "
+            "is a fact about a program name, not about how it was used.",
+        },
+        {
+            "key": "exam_snapshots",
+            "exam": True,
+            "title": "Camera snapshots",
+            "what": "A still photo from your camera at a set interval during the exam (the "
+            "interval is shown with your exam). Snapshots are encrypted, can be viewed only "
+            "by the hiring organisation's HR team, and are deleted after 7 days.",
+            "purpose": "So a person can check who was at the computer. A snapshot shows a "
+            "moment only, not what happened between snapshots.",
+        },
+        {
+            "key": "exam_video",
+            "exam": True,
+            "title": "Camera recording",
+            "what": "An encrypted recording of your camera, without sound, for the exam.",
+            "purpose": "So a reviewer can replay the sitting alongside its timeline.",
+        },
+    ],
+    "exam_title": "Exam monitoring agreement",
+    "exam_summary": (
+        "This is a timed written exam. Below is everything that is recorded for your exam, "
+        "why, who can see it and how long it is kept. You agree to all of it at once, or "
+        "you can decline and ask for another arrangement. Declining does not count against "
+        "you. Nothing is recorded until you have agreed and, where your exam uses it, "
+        "approved by email; the camera and screen are used only in the steps listed, and "
+        "continuous recording begins only when you press Start."
+    ),
+    "exam_never": [
+        "No exam event is treated as proof of anything. Leaving the page, a dropped "
+        "connection, a blocked paste or a listed app is shown to reviewers as what happened "
+        "and for how long. It is never turned into a judgement about you.",
+        "Nothing rejects a candidate automatically. A pass mark only labels a result as "
+        "above or below it; people make every decision.",
+        "Candor cannot and does not lock your computer, read your clipboard, files or "
+        "browsing history, or see other apps (except the listed apps, and only if your "
+        "exam uses the app check helper you start yourself).",
+        "There is no automatic face recognition and no automatic score of your conduct.",
+    ],
+    "exam_limits": [
+        "Time shown for a question is how long it was open, not how long you thought.",
+        "Your answers are saved as you choose them. A refresh or a short loss of connection "
+        "does not lose them, and you can rejoin with your time intact.",
+        "A website cannot stop screenshots or a second device, and Candor does not claim to.",
     ],
     "app_check_list": {"version": APP_LIST_VERSION, "groups": agreement_summary()},
     "never": [
@@ -298,15 +426,48 @@ SCOPE_KEYS: tuple[str, ...] = tuple(c["key"] for c in NOTICE_BODY["categories"])
 SETUP_CHECKS: tuple[str, ...] = tuple(
     c["key"] for c in NOTICE_BODY["categories"] if c.get("setup_check")
 )
-# Consolidated agreement: every base category, always.
-BASE_SCOPES: tuple[str, ...] = tuple(k for k in SCOPE_KEYS if k not in SETUP_CHECKS)
+# Categories of a written exam. `EXAM_BASE` is in every exam sitting's list and is what
+# marks a list of checks as an exam's.
+EXAM_SCOPES: tuple[str, ...] = tuple(c["key"] for c in NOTICE_BODY["categories"] if c.get("exam"))
+EXAM_BASE = "exam_activity"
+# Consolidated agreement: every base category of an interview, always.
+BASE_SCOPES: tuple[str, ...] = tuple(
+    k for k in SCOPE_KEYS if k not in SETUP_CHECKS and k not in EXAM_SCOPES
+)
+
+
+def is_exam(setup_checks: list[str] | None) -> bool:
+    return EXAM_BASE in (setup_checks or ())
 
 
 def required_scopes_for(setup_checks: list[str] | None) -> tuple[str, ...]:
-    """What a candidate must agree to for an interview: the base categories plus exactly the
-    setup checks enabled for it, in notice order."""
+    """What a candidate must agree to, in notice order.
+
+    Interview: the base categories plus exactly the setup checks enabled for it.
+    Exam sitting (its list contains `exam_activity`): exactly the exam categories its
+    safeguards need, and none of the interview categories."""
     enabled = set(setup_checks or ())
+    if EXAM_BASE in enabled:
+        return tuple(k for k in EXAM_SCOPES if k in enabled)
     return BASE_SCOPES + tuple(k for k in SETUP_CHECKS if k in enabled)
+
+
+def exam_scopes_for(safeguards: dict[str, Any]) -> list[str]:
+    """The agreement categories an exam's safeguard switches need, in notice order."""
+    camera = safeguards.get("camera_evidence", "none")
+    on = {
+        EXAM_BASE: True,
+        "exam_email_approval": bool(safeguards.get("email_approval")),
+        "exam_identity": bool(safeguards.get("identity")),
+        "exam_fullscreen": bool(safeguards.get("fullscreen")),
+        "exam_screen_share": bool(safeguards.get("screen_share")),
+        "exam_copy_block": bool(safeguards.get("copy_block")),
+        "exam_watermark": bool(safeguards.get("watermark")),
+        "exam_app_check": bool(safeguards.get("helper")),
+        "exam_snapshots": camera == "snapshots",
+        "exam_video": camera == "video",
+    }
+    return [k for k in EXAM_SCOPES if on.get(k)]
 
 
 def notice_sha256(body: dict[str, Any]) -> str:

@@ -173,8 +173,32 @@ any pre-start state ──cancel──▶ cancelled (revokes links, ends candida
 | `exam_questions` | question versions pinned to a fixed-list exam, in order |
 
 Routes are in `api/routes/exams.py` (`/api/questions…`, `/api/exams…`), HR and admin only.
-Correct answers appear only in these staff schemas. See [phase-8-plan.md](phase-8-plan.md)
-for the tables the later milestones add.
+Correct answers appear only in staff schemas.
+
+### Implemented (migration `3118804baed3`, exam sittings)
+
+`interviews` now holds every assessment: `kind` is `interview` or `exam`, and an exam
+sitting's `setup_checks` holds the exam categories of the agreement its safeguards need.
+That is why invitations, candidate cookies, consent records, device checks, accommodation
+and data requests work for exams with no change. Interview-only routes refuse exam rows.
+
+| Table | Notes |
+| --- | --- |
+| `exam_sessions` | one per assessment (unique): state, server clock (`started_at`, `deadline_at`, pause bookkeeping), the served question and option order, heartbeat |
+| `approval_tokens` | one-time email approval links, digest only |
+| `exam_answers` | the current answer per served question |
+| `session_events` | append-only activity record; `(session_id, client_event_id)` unique so retries store once |
+| `evidence_items` | encrypted snapshots and identity photos; hard-deleted after 7 days |
+| `exam_exceptions`, `exam_results`, `exam_reviews` | HR exceptions; server marking; notes, identity review and the decision (only ever set by a person) |
+| `job_queue`, `email_messages`, `retention_log` | background jobs; email delivery status (no bodies); what the retention job deleted |
+
+Code map: `services/exam_sessions.py` (state machine, onboarding, HR actions),
+`services/exam_runtime.py` (paper, clock, answers, events, pause, end, marking),
+`services/exam_board.py` (board row, timeline, report), `services/exam_reports.py` (PDF,
+Excel), `services/evidence.py`, `services/jobs.py`, `services/email.py`,
+`services/exam_labels.py` (every word shown about a sitting), `realtime/exam_bus.py`
+(the one publish call the planned Redis bus will replace), `api/routes/exam_staff.py`,
+`api/routes/exam_candidate.py`. Web: `components/exam/*`, `lib/exam/*`.
 
 ### Planned
 

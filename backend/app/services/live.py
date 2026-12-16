@@ -14,6 +14,7 @@ from app.core.db import as_utc, utcnow
 from app.models import Interview, LiveSession, User
 from app.models.enums import (
     ActorType,
+    AssessmentKind,
     EndReason,
     InterviewMode,
     InterviewStatus,
@@ -75,6 +76,8 @@ def _audit(
 def open_session(db: Session, iv: Interview, user: User) -> LiveSession:
     if iv.status in TERMINAL:
         raise HTTPException(status.HTTP_409_CONFLICT, "this interview is closed")
+    if iv.kind != AssessmentKind.INTERVIEW:
+        raise HTTPException(status.HTTP_409_CONFLICT, "an exam sitting has no interview room")
     if iv.mode == InterviewMode.ALTERNATIVE:
         raise HTTPException(
             status.HTTP_409_CONFLICT,

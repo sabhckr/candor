@@ -318,7 +318,9 @@ def candidate_companions(
 @router.get("/companion/app-list", response_model=AppListOut)
 def app_list() -> AppListOut:
     """The published list the helper compares running program names against."""
-    return AppListOut(version=APP_LIST_VERSION, apps=[dict(a) for a in APPS])
+    return AppListOut(
+        version=APP_LIST_VERSION, apps=[dict(a) for a in APPS if not a.get("optional")]
+    )
 
 
 @router.post(

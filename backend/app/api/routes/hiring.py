@@ -28,7 +28,14 @@ from app.models import (
     Job,
     User,
 )
-from app.models.enums import ActorType, InterviewMode, InterviewStatus, RequestStatus, Role
+from app.models.enums import (
+    ActorType,
+    AssessmentKind,
+    InterviewMode,
+    InterviewStatus,
+    RequestStatus,
+    Role,
+)
 from app.realtime.bus import notify_consent_changed
 from app.schemas import (
     AccommodationOut,
@@ -178,7 +185,8 @@ def create_candidate(
 
 def _visible_interview(db: Session, ctx: StaffContext, interview_id: uuid.UUID) -> Interview:
     iv = db.get(Interview, interview_id)
-    if iv is None or not can_access(ctx.user, iv):
+    # Exam sittings share the table but have their own routes (api/routes/exam_staff.py).
+    if iv is None or iv.kind != AssessmentKind.INTERVIEW or not can_access(ctx.user, iv):
         raise _not_found()
     return iv
 
@@ -194,7 +202,9 @@ def _summary(db: Session, iv: Interview) -> InterviewSummaryOut:
 def list_interviews(
     ctx: StaffContext = ANY_STAFF, db: Session = Depends(get_db)
 ) -> list[InterviewSummaryOut]:
-    q = select(Interview).where(Interview.org_id == ctx.user.org_id)
+    q = select(Interview).where(
+        Interview.org_id == ctx.user.org_id, Interview.kind == AssessmentKind.INTERVIEW
+    )
     if ctx.user.role == Role.INTERVIEWER:
         q = q.join(InterviewInterviewer).where(InterviewInterviewer.user_id == ctx.user.id)
     q = q.order_by(Interview.scheduled_start.asc())

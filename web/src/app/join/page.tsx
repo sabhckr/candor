@@ -5,6 +5,7 @@ import { ConsentStep, WelcomeStep } from "@/components/candidate/consent-step";
 import { DeviceStep } from "@/components/candidate/device-step";
 import { CandidateFrame } from "@/components/candidate/frame";
 import { InterviewRoom } from "@/components/candidate/interview-room";
+import { ExamJourney } from "@/components/exam/journey";
 import { AccommodationStep, WaitingRoom } from "@/components/candidate/waiting-room";
 import { useCandidatePortal } from "@/lib/candidate";
 import type { Portal } from "@/lib/api";
@@ -56,6 +57,8 @@ export default function JoinPage() {
   }
 
   const p = state.portal;
+  // A written exam has its own steps; everything below is the interview journey.
+  if (p.kind === "exam") return <ExamJourney portal={p} refreshMe={refresh} />;
   const auto = stepFor(p);
   const after = async () => {
     await refresh();

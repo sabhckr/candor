@@ -126,24 +126,53 @@ or a recorded manual check; anything else is marked.
 - ⬜ Verified production deployment (the docker-compose file has not been run yet; Docker
   was not available on the development machine)
 
-## Phase 8: written exams and safeguards (in progress)
+## Phase 8: written exams and safeguards (built; not yet verified in a browser)
 
-Plan and decisions: [phase-8-plan.md](phase-8-plan.md). Ten milestones, one PR each.
+Plan and decisions: [phase-8-plan.md](phase-8-plan.md). Limits: [LIMITATIONS.md](LIMITATIONS.md).
 
-- ✅ **1. Question bank and exam settings.** Questions with immutable versions (editing adds
-  a version, archive instead of delete), free topic tags, difficulty and marks; CSV import
-  with a preview and per-row errors, imported only when every row is valid; exams linked to
-  a role with time limit, window, pass mark (a label, never a decision), marking rules,
-  fixed-list or draw-per-topic selection, shuffling and per-exam safeguard switches; HR and
-  admins only, organisation-scoped, audited. Backend and unit tests pass on SQLite; the
-  PostgreSQL run, `next build` and the pages in a browser have **not** been checked yet
-  (see the milestone report).
-- 🔜 2. Candidates and invitations (CSV import, job runner, email delivery)
-- 🔜 3. Session state machine, consent, email approval, identity, HR exceptions
-- 🔜 4. Exam page: server clock, autosave, submit, expiry
-- 🔜 5. Screen sharing in exams, copy blocking, watermark
-- 🔜 6. Activity record, heartbeat, recovery
-- 🔜 7. Camera evidence (snapshots / video / none), 7-day deletion, helper changes
-- 🔜 8. Live board for examiners
-- 🔜 9. Marking and reports (shared with Phase 6)
-- 🔜 10. Cross-browser tests, load test, security / privacy / limitations documents
+**Verified so far:** backend tests on SQLite, web unit tests, type checks, lint, a
+production build of the web app, migrations up and down on SQLite, and a 50-candidate load
+run on SQLite. **Not verified:** PostgreSQL (migrations, triggers, row locks), any page in
+a real browser, the end-to-end browser test, CI on the three operating systems, real email
+delivery, and anything on Windows, Safari, Firefox or a phone. Treat every item below as
+"built and API-tested", not as "done" in this roadmap's sense, until those are checked.
+
+- ✅ 1. Question bank (immutable versions, archive, CSV import) and exam settings
+- ✅ 2. Candidate CSV import, assigning an exam, background job queue in PostgreSQL,
+  email delivery (SMTP / file / console) with retries and bounce status
+- ✅ 3. Sitting state machine (every change audited), consent with the exact safeguard
+  list, one-time email approval, identity photo reviewed by a person, HR exceptions
+- ✅ 4. Exam page, server clock, idempotent autosave, submit, expiry sweep
+- ✅ 5. Screen sharing with whole-screen check where the browser reports it, pause and
+  resume with a 5-minute allowance, copy blocking, watermark
+- ✅ 6. Append-only activity record, heartbeat (socket with HTTP fallback), lost and
+  restored connections, rejoin with answers and time intact
+- ✅ 7. Snapshots, encrypted, hard-deleted after 7 days with an audit record
+- ✅ 8. Live board over the existing bus, with examiner actions and "Watch screen"
+- ✅ 9. Automatic marking, candidate report, PDF and Excel exports, results list
+- ✅ 10. Security, privacy and limitations documents; load-test script
+
+Still open inside Phase 8:
+
+- 🔜 Run everything on PostgreSQL and in real browsers; run and fix `web/e2e/exam.spec.ts`;
+  add an end-to-end job to CI
+- 🔜 Desktop helper in exams (pairing to a sitting, per-exam app list incl. Task Manager)
+- 🔜 Video recording as exam camera evidence
+- 🔜 Retention period for answers, results, events and audit: `TODO(company decision)`
+- 🔜 Per-organisation defaults for the exam settings (today every setting is per exam, and
+  approval lifetime, pause allowance and retention days are server settings)
+- 🔜 Later bounces through an email provider webhook
+- 🔜 Approval and identity steps for interviews (the pieces are assessment-level, the
+  interview pages do not use them yet)
+- 🔜 Measured contrast of the watermark; screen-reader pass on the exam page
+- ⬜ Screenshot detection: not possible in a browser; see LIMITATIONS.md
+
+Earlier roadmap items this work moved:
+
+- Phase 2b "Email delivery of invitations": built for exams (interview invitations still
+  use the copied link).
+- Phase 2b "Retention purge job": built for snapshots and identity photos only.
+- Phase 3 "Identity confirmation at start": built for exams.
+- Phase 3 "Reconnect without losing the room": done for exams; interviews unchanged.
+- Phase 6 "Post-interview report; PDF export": the exam report and exports exist; the
+  interview report is not built and can reuse `services/exam_reports.py`.

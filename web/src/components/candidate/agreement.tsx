@@ -10,6 +10,7 @@ export function AgreementText({
   headingLevel = 2,
   linkToFullNotice = true,
   required,
+  exam = false,
 }: {
   body: NoticeBody;
   /** The categories this interview needs. Without it (the public notice) every category is
@@ -19,6 +20,8 @@ export function AgreementText({
   retentionDays?: number | null;
   headingLevel?: 2 | 3;
   linkToFullNotice?: boolean;
+  /** A written exam: its own "never" and "limits" lists replace the interview ones. */
+  exam?: boolean;
 }) {
   const H = `h${headingLevel}` as "h2" | "h3";
   const hClass = "font-display text-2xl";
@@ -26,7 +29,7 @@ export function AgreementText({
   return (
     <div className="space-y-8">
       <section aria-labelledby="ag-what" className="space-y-3">
-        <H id="ag-what" className={hClass}>What is monitored, and why</H>
+        <H id="ag-what" className={hClass}>{exam ? "What is recorded, and why" : "What is monitored, and why"}</H>
         <ol className="card divide-y divide-line">
           {shown.map((c, i) => (
             <li key={c.key} className="grid gap-1 p-4 sm:grid-cols-[1.5rem_1fr]">
@@ -34,6 +37,11 @@ export function AgreementText({
               <div>
                 <p className="font-medium">
                   {c.title}
+                  {c.exam && !required && (
+                    <span className="ml-2 rounded-full border border-line-strong px-2 py-0.5 align-middle text-xs font-normal text-muted">
+                      Written exams only, when the exam lists it
+                    </span>
+                  )}
                   {c.setup_check && (
                     <span className="ml-2 rounded-full border border-line-strong px-2 py-0.5 align-middle text-xs font-normal text-muted">
                       {required ? "Setup check for this interview" : "Only when an interview lists it"}
@@ -55,7 +63,7 @@ export function AgreementText({
       <section aria-labelledby="ag-never" className="rounded-xl bg-accent-soft/60 p-5 text-accent-strong">
         <H id="ag-never" className="font-display text-xl">What Candor never does</H>
         <ul className="mt-3 space-y-2 text-sm">
-          {body.never.map((p) => (
+          {(exam ? body.exam_never : body.never).map((p) => (
             <li key={p} className="flex gap-2">
               <span aria-hidden="true">—</span>
               <span>{p}</span>
@@ -67,7 +75,7 @@ export function AgreementText({
       <section aria-labelledby="ag-limits" className="space-y-2">
         <H id="ag-limits" className="font-display text-xl">Limits of the measurements</H>
         <ul className="space-y-1 text-sm text-ink-2">
-          {body.limits.map((l) => <li key={l}>• {l}</li>)}
+          {(exam ? body.exam_limits : body.limits).map((l) => <li key={l}>• {l}</li>)}
         </ul>
       </section>
 

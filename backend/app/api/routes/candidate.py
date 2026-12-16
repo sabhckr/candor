@@ -28,6 +28,7 @@ from app.models import (
 )
 from app.models.enums import (
     ActorType,
+    AssessmentKind,
     ConsentAction,
     InterviewStatus,
     RequestStatus,
@@ -48,7 +49,7 @@ from app.schemas import (
     NoticeOut,
     PrivacyOut,
 )
-from app.services import audit
+from app.services import audit, exam_sessions
 from app.services.interviews import (
     TERMINAL,
     consent_state,
@@ -125,6 +126,8 @@ def start_session(
     first = inv.first_opened_at is None
     if first:
         inv.first_opened_at = now
+    if inv.interview.kind == AssessmentKind.EXAM:
+        exam_sessions.on_opened(db, inv.interview)
     _audit(
         db,
         inv.interview,
@@ -178,6 +181,7 @@ def me(
         accommodations=[AccommodationOut.model_validate(a) for a in _accommodations(db, iv)],
         data_requests=[DataRequestOut.model_validate(d) for d in _data_requests(db, iv)],
         live_session_open=open_session_for(db, iv.id) is not None,
+        kind=iv.kind,
     )
 
 
@@ -229,6 +233,8 @@ def _consent_record(
     db.flush()
     refresh_status(db, iv)
     _audit(db, iv, f"consent.{action}", consent_id=str(rec.id), notice_version=n.version)
+    if iv.kind == AssessmentKind.EXAM:
+        exam_sessions.on_consent(db, iv, action)
     ended = end_if_consent_lost(db, iv)
     db.commit()
     notify_consent_changed(iv.id)

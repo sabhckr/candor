@@ -30,6 +30,11 @@ transcription = [
 ai = [
   "anthropic>=0.40",
 ]
+# Report exports (PDF and Excel). Without it the export endpoints answer 501.
+reports = [
+  "openpyxl>=3.1",
+  "reportlab>=4.2",
+]
 dev = [
   "pytest>=8.2",
   "httpx>=0.27",
@@ -63,6 +68,10 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 exclude = ["migrations/"]
+
+[[tool.mypy.overrides]]
+module = ["openpyxl.*", "reportlab.*"]
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["tests.*"]

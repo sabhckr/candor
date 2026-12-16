@@ -29,6 +29,10 @@ os.environ.update(
         "CANDOR_PUBLIC_WEB_URL": "http://localhost:3000",
         "CANDOR_ALLOWED_ORIGINS": "http://localhost:3000",
         "CANDOR_COOKIE_SECURE": "false",
+        # Evidence, recordings and the email outbox go to a temporary directory.
+        "CANDOR_MEDIA_DIR": f"{_tmp}/media",
+        "CANDOR_EMAIL_BACKEND": "file",
+        "CANDOR_EMAIL_OUTBOX_DIR": f"{_tmp}/outbox",
     }
 )
 

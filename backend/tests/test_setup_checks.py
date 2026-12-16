@@ -262,7 +262,9 @@ def test_app_list_is_published_without_auth(client):
     r = client.get("/api/companion/app-list")
     assert r.status_code == 200
     ids = {a["id"] for a in r.json()["apps"]}
-    assert ids == {a["id"] for a in APPS}
+    # Optional entries (system monitors) are chosen per exam and never part of the default.
+    assert ids == {a["id"] for a in APPS if not a.get("optional")}
+    assert "task_manager" not in ids and "anydesk" in ids
 
 
 def test_app_check_pairs_and_reports_listed_apps(client, org_setup, db, clock):

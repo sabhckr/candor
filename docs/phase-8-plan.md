@@ -3,7 +3,11 @@
 Status: **approved 16 December 2026 with the recommended option in every decision of
 section 1** (identity after email approval; two gates before Start; one assessment row with
 a `kind`; PostgreSQL job table; screen sent only while an examiner watches; the defaults in
-1.5). Milestone 1 is built; see [ROADMAP.md](ROADMAP.md) for status.
+1.5). All ten milestones are built; see [ROADMAP.md](ROADMAP.md) for what is and is not
+verified, and [LIMITATIONS.md](LIMITATIONS.md) for what was dropped or deferred (helper and
+video evidence in exams, capture protection, per-organisation settings). Deviations from
+this plan: two migrations instead of one per milestone; the work is uncommitted, not one
+PR per milestone.
 
 Written against `main` at `cbf138e`, from a read of the code, migrations, tests and docs.
 

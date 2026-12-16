@@ -138,3 +138,70 @@ Status: ✅ implemented and tested · 🟡 partial · 🔜 planned (phase).
   service, encrypted media (DTLS-SRTP) transits that service.
 * The AI description provider (Anthropic) receives per-minute numbers and transcript text
   when `ai_descriptions` is agreed and an API key is configured.
+
+## Written exams (Phase 8)
+
+Plain summary of the controls added with exams. Limits are in
+[LIMITATIONS.md](LIMITATIONS.md); what is collected is in [PRIVACY.md](PRIVACY.md).
+
+### Tokens
+- Invitation links, candidate session cookies and email-approval links are 256 random bits.
+  Only their SHA-256 digest is stored, so a database leak yields no usable link.
+- An invitation link expires (7 days by default), can be revoked, and issuing a new one
+  revokes the old. One sitting exists per candidate and exam (a unique constraint), so no
+  link can create a second sitting.
+- An approval link expires after 30 minutes, works once, and stops working when a newer one
+  is sent. It is bound to one candidate and one sitting: opened in a browser signed in to a
+  different invitation it is refused, and used anywhere it only moves its own sitting on.
+- Links are created by the email job at the moment of sending and exist only in the
+  outgoing message. Email bodies are not stored. The file and console email backends write
+  bodies to disk or the log, so production refuses to start unless email goes through SMTP.
+
+### Roles and tenancy
+- Every exam route checks the role on the server: question bank, exams, candidates, the
+  board, evidence, reports and exports are for HR and admins; interviewers get 403.
+- Every query is scoped to the caller's organisation; another organisation's ids answer
+  404, the same as ids that do not exist.
+- Candidate routes work only on the sitting behind the candidate's own cookie. There is no
+  candidate route that takes a sitting id.
+- The two WebSockets (candidate, board) use the interview room's handshake: allowed
+  Origin, cookie, then the CSRF token as the first message.
+
+### Correct answers
+- Marking happens on the server. Correct answers, question-version ids and original option
+  positions are not in any candidate response; a test walks the OpenAPI schema of every
+  candidate and public route to check.
+- Question and option order is drawn with the system's secure random source, stored on the
+  sitting, and shown again in the report.
+
+### Evidence
+- Snapshots and identity photos are AES-GCM encrypted, each with its own key wrapped by
+  `CANDOR_RECORDING_KEY`, exactly like recordings. Files live under `CANDOR_MEDIA_DIR`,
+  outside any public path, and are served only by an authorised endpoint that writes an
+  audit event before returning the image.
+- Uploads are size-limited (1.5 MB) and must be a real JPEG, PNG or WebP by content, not by
+  the declared type. CSV imports are limited to 1 MB and 500 rows.
+
+### Audit
+- Written to the existing hash-chained log: every state change of a sitting, assignments,
+  exceptions (with the reason), allow-continue, added time, revocations, identity reviews,
+  decisions, report views, evidence views, exports, emails sent or bounced, and evidence
+  deletions. `candor verify-audit` covers them.
+- The activity record (`session_events`) is append-only by database trigger on PostgreSQL.
+
+### Rate limits
+Per address: login, invitation-token exchange, approval-link checks, CSV imports. Per
+sitting: approval emails (5 an hour), answer saves, event ingestion, device checks, identity
+photos, and snapshots (one per agreed interval).
+
+### Session expiry
+Candidate cookies last 6 hours. A running sitting ends at its server deadline, enforced on
+every request and by a sweep every few seconds. A sitting never started is closed when the
+exam closes or its link lapses.
+
+### Not done yet
+- The nonce-based content security policy (Phase 7). Phase 8 did not change the policy.
+- Spreadsheet exports prefix cells that start with `=`, `+`, `-` or `@` so they are not run
+  as formulas; PDF text is escaped.
+- A PostgreSQL run of the Phase 8 migrations and tests, real-browser checks and a
+  production deployment are all still to do; see the milestone report in ROADMAP.md.

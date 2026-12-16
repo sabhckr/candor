@@ -10,12 +10,15 @@ export function CandidateFrame({
   children,
   showPrivacyLink = true,
   wide = false,
+  steps = STEPS,
 }: {
   org?: string;
   step?: number;
   children: ReactNode;
   showPrivacyLink?: boolean;
   wide?: boolean;
+  /** Step names for the progress bar (an exam has its own). */
+  steps?: readonly string[];
 }) {
   return (
     <div className="flex min-h-screen flex-col">
@@ -34,8 +37,8 @@ export function CandidateFrame({
       </header>
       {step !== undefined && (
         <nav aria-label="Progress" className="mx-auto w-full max-w-3xl px-5 pt-6">
-          <ol className="grid grid-cols-4 gap-2">
-            {STEPS.map((s, i) => (
+          <ol className="grid gap-2" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
+            {steps.map((s, i) => (
               <li key={s} aria-current={i === step ? "step" : undefined}>
                 <span className={cx("block h-1 rounded-full", i < step ? "bg-accent" : i === step ? "bg-accent/60" : "bg-line")} />
                 <span className={cx("mt-1.5 block text-xs", i === step ? "font-medium text-ink" : "text-muted")}>

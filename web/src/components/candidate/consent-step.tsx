@@ -44,7 +44,7 @@ export function WelcomeStep({ portal, onNext }: { portal: Portal; onNext: () => 
   );
 }
 
-export function ConsentStep({ onDone, renewal = false }: { onDone: () => void; renewal?: boolean }) {
+export function ConsentStep({ onDone, renewal = false, exam = false }: { onDone: () => void; renewal?: boolean; exam?: boolean }) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState<"agree" | "alternative" | null>(null);
   const [error, setError] = useState("");
@@ -81,32 +81,41 @@ export function ConsentStep({ onDone, renewal = false }: { onDone: () => void; r
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="font-display text-4xl leading-tight">{body.title}</h1>
+        <h1 className="font-display text-4xl leading-tight">{exam ? body.exam_title : body.title}</h1>
         {renewal && (
           <p role="status" className="mt-4 rounded-lg bg-warn-soft px-3 py-2 text-sm text-ink">
             This agreement has changed since you last agreed to it, so we need your decision
             again. Nothing is monitored until you agree to the current version.
           </p>
         )}
-        <p className="mt-3 text-lg text-ink-2">{body.summary}</p>
+        <p className="mt-3 text-lg text-ink-2">{exam ? body.exam_summary : body.summary}</p>
       </div>
 
-      <AgreementText body={body} orgName={notice.org_name} retentionDays={notice.retention_days} required={notice.required_scopes} />
+      <AgreementText body={body} orgName={notice.org_name} retentionDays={notice.retention_days} required={notice.required_scopes} exam={exam} />
 
       <section aria-labelledby="decide" className="card space-y-4 p-5">
         <h2 id="decide" className="font-display text-2xl">Your decision</h2>
-        <p className="text-sm text-ink-2">
-          Agreeing covers all of the monitoring listed above, for this interview only. Nothing
-          starts now: your camera and microphone switch on only when you press Join in the
-          interview room, and everything stops when you leave or withdraw.
-        </p>
+        {exam ? (
+          <p className="text-sm text-ink-2">
+            Agreeing covers everything listed above, for this exam only. Nothing is recorded
+            now. The steps that follow each start with your own click, and continuous
+            recording begins only when you press Start. Declining ends this exam&apos;s setup
+            and lets you ask for another arrangement; it does not count against you.
+          </p>
+        ) : (
+          <p className="text-sm text-ink-2">
+            Agreeing covers all of the monitoring listed above, for this interview only. Nothing
+            starts now: your camera and microphone switch on only when you press Join in the
+            interview room, and everything stops when you leave or withdraw.
+          </p>
+        )}
         <ErrorText>{error}</ErrorText>
         <div className="flex flex-wrap items-center gap-3">
           <Button busy={busy === "agree"} disabled={busy !== null} onClick={() => decide(true)}>
-            I agree to this monitoring
+            {exam ? "AGREE & CONTINUE" : "I agree to this monitoring"}
           </Button>
           <Button variant="secondary" busy={busy === "alternative"} disabled={busy !== null} onClick={() => decide(false)}>
-            I’d like an alternative interview
+            {exam ? "DECLINE & EXIT" : "I’d like an alternative interview"}
           </Button>
         </div>
         <p className="text-xs text-muted tabular">

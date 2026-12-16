@@ -127,6 +127,47 @@ class CameraEvidence(StrEnum):
     NONE = "none"
 
 
+class AssessmentKind(StrEnum):
+    INTERVIEW = "interview"
+    EXAM = "exam"  # a written exam sitting; see `exam_sessions`
+
+
+class ExamState(StrEnum):
+    """One server-side source of truth for an exam sitting, used by the candidate pages, the
+    live board and the audit log. Transitions are checked in `services/exam_sessions.py`."""
+
+    INVITED = "invited"
+    OPENED = "opened"
+    AWAITING_CONSENT = "awaiting_consent"
+    AWAITING_AUTHORIZATION = "awaiting_authorization"
+    IDENTITY = "identity"
+    DEVICE_CHECK = "device_check"
+    SCREEN_SHARE = "screen_share"
+    READY = "ready"
+    ACTIVE = "active"
+    INTERRUPTED = "interrupted"
+    SUBMITTED = "submitted"
+    EXPIRED = "expired"
+    COMPLETED = "completed"
+    DECLINED = "declined"
+    WITHDRAWN = "withdrawn"
+    REVOKED = "revoked"
+
+
+class JobStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class EmailStatus(StrEnum):
+    QUEUED = "queued"
+    SENT = "sent"
+    FAILED = "failed"  # gave up after retries
+    BOUNCED = "bounced"  # the mail server refused the recipient
+
+
 def enum_column(enum_cls: type[StrEnum]) -> SAEnum:
     return SAEnum(
         enum_cls,

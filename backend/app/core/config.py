@@ -59,6 +59,40 @@ class Settings(BaseSettings):
     ai_model: str = "claude-opus-5-5"
     ai_summary_interval_seconds: int = 60
 
+    # ---- background jobs and email
+    # Run the job worker as a thread inside the API process. With one API process (today)
+    # this lets jobs publish to the in-memory live bus. Set false and run `candor worker`
+    # when the worker should be its own process.
+    jobs_inline: bool = True
+    # "file" writes each email as a JSON file under email_outbox_dir (development, tests);
+    # "console" logs it; "smtp" sends it. Production must use "smtp".
+    email_backend: Literal["file", "console", "smtp"] = "file"
+    email_outbox_dir: str = "media/outbox"
+    email_from: str = "Candor <no-reply@localhost>"
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+
+    # ---- written exams
+    approval_link_minutes: int = 30
+    approval_resend_per_hour: int = 5
+    # Snapshots and identity photos are hard-deleted this many days after capture.
+    evidence_retention_days: int = 7
+    # Total time a sitting's clock may be stopped for screen-share pauses.
+    exam_pause_allowance_seconds: int = 300
+    exam_heartbeat_seconds: int = 12
+    # No heartbeat for this long is recorded as "connection lost".
+    exam_connection_lost_seconds: int = 40
+    # A sitting that never started is closed this long after its invitation expires; one
+    # that started is closed by its deadline.
+    # A TrueType font for PDF exports. The built-in font covers Latin text only; set this
+    # (for example to a Noto Sans file) so names in other scripts render.
+    pdf_font_path: str | None = None
+    answer_saves_per_minute: int = 240
+    event_ingest_per_minute: int = 600
+
     @field_validator("allowed_origins", mode="before")
     @classmethod
     def _split_origins(cls, v: object) -> object:
@@ -77,6 +111,11 @@ class Settings(BaseSettings):
                 raise ValueError("CANDOR_COOKIE_SECURE must be true in production")
             if self.recording_key is None:
                 raise ValueError("CANDOR_RECORDING_KEY must be set in production")
+            if self.email_backend != "smtp":
+                # The file and console backends write one-time links where others can read.
+                raise ValueError("CANDOR_EMAIL_BACKEND must be smtp in production")
+        if self.email_backend == "smtp" and not self.smtp_host:
+            raise ValueError("CANDOR_SMTP_HOST must be set when CANDOR_EMAIL_BACKEND is smtp")
         return self
 
 

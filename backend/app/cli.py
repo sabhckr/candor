@@ -76,6 +76,29 @@ def verify_audit(args: argparse.Namespace) -> None:
     sys.exit(0 if ok else 1)
 
 
+def worker(args: argparse.Namespace) -> None:
+    """Run background jobs (emails, exam expiry, evidence deletion) in this process. Use it
+    with CANDOR_JOBS_INLINE=false on the API; note that a separate worker cannot reach the
+    API's in-memory live bus, so board updates for job-driven changes arrive on the next
+    poll until the Redis event bus lands."""
+    from app.services import jobs
+
+    print("candor worker: running (Ctrl+C to stop)")
+    try:
+        jobs.work_forever()
+    except KeyboardInterrupt:
+        print("stopped")
+
+
+def purge_evidence(args: argparse.Namespace) -> None:
+    from app.services import evidence
+
+    db = next(get_db())
+    n = evidence.purge_expired(db)
+    db.commit()
+    print(f"deleted {n} snapshot and identity-photo files past the retention period")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="candor")
     sub = p.add_subparsers(required=True)
@@ -88,6 +111,10 @@ def main() -> None:
     v = sub.add_parser("verify-audit", help="verify an organisation's audit hash chain")
     v.add_argument("--slug", required=True)
     v.set_defaults(fn=verify_audit)
+    w = sub.add_parser("worker", help="run background jobs in a process of their own")
+    w.set_defaults(fn=worker)
+    e = sub.add_parser("purge-evidence", help="delete snapshots and ID photos past retention now")
+    e.set_defaults(fn=purge_evidence)
     args = p.parse_args()
     args.fn(args)
 

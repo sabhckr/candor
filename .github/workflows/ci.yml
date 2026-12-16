@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -e ".[dev,transcription,ai]"
+      - run: pip install -e ".[dev,transcription,ai,reports]"
       - run: ruff check app tests && ruff format --check app tests
       - run: mypy app
       - run: pytest -q

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints
 
 from app.models.enums import (
     AccommodationKind,
+    AssessmentKind,
     ConsentAction,
     DataRequestKind,
     InterviewMode,
@@ -340,6 +341,8 @@ class CandidatePortalOut(BaseModel):
     data_requests: list[DataRequestOut]
     # Staff have opened the interview room; the candidate may join.
     live_session_open: bool = False
+    # "exam": this invitation is for a written exam; see /api/candidate/exam.
+    kind: AssessmentKind = AssessmentKind.INTERVIEW
 
 
 class PrivacyOut(BaseModel):

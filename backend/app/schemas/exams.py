@@ -6,10 +6,10 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, model_validator
 
 from app.models.enums import CameraEvidence, Difficulty, QuestionSelection
-from app.schemas import Name
+from app.schemas import Name, ShortText
 from app.services.app_list import APP_IDS
 
 Topic = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
@@ -199,3 +199,254 @@ class ExamSummaryOut(BaseModel):
 
 class ExamOut(ExamSummaryOut):
     questions: list[ExamQuestionOut]
+
+
+# ------------------------------------------------------------------ candidates and sittings
+
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=1000)]
+EventId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{8,64}$")]
+
+
+class CandidateImportIn(BaseModel):
+    content: Annotated[str, StringConstraints(min_length=1, max_length=MAX_IMPORT_BYTES)]
+    confirm: bool = False
+
+
+class CandidateRowOut(BaseModel):
+    row: int
+    # "new": will be created. "existing": already a candidate, left as is. "error": see errors.
+    status: Literal["new", "existing", "error"]
+    errors: list[str]
+    full_name: str = ""
+    email: str = ""
+    applied_position: str = ""
+    candidate_id: uuid.UUID | None = None
+
+
+class CandidateImportOut(BaseModel):
+    rows: list[CandidateRowOut]
+    new: int
+    existing: int
+    invalid: int
+    imported: int
+    # Ids of the new and existing candidates in the file, for assigning an exam next.
+    candidate_ids: list[uuid.UUID]
+
+
+class CandidateNewIn(BaseModel):
+    full_name: Name
+    email: EmailStr
+    applied_position: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+
+
+class AssignIn(BaseModel):
+    candidate_ids: list[uuid.UUID] = Field(min_length=1, max_length=MAX_IMPORT_ROWS)
+    send_invitations: bool = True
+
+
+class AssignOut(BaseModel):
+    assigned: int
+    already_assigned: int
+    emails_queued: int
+
+
+class ReasonIn(BaseModel):
+    reason: Reason
+
+
+class ExceptionIn(BaseModel):
+    check: Literal["identity", "device_check", "screen_share"]
+    reason: Reason
+
+
+class AddTimeIn(BaseModel):
+    minutes: int = Field(ge=1, le=120)
+    reason: Reason
+
+
+class IdentityReviewIn(BaseModel):
+    result: Literal["matches", "does_not_match", "unclear"]
+    note: ShortText = ""
+
+
+class ReviewIn(BaseModel):
+    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20000)] = ""
+    # None leaves the sitting as "Waiting for HR". Only a person sets this.
+    decision: Literal["advance", "hold", "not_advance"] | None = None
+
+
+class LinkOut(BaseModel):
+    # Shown once; only its hash is stored.
+    url: str
+    expires_at: datetime
+
+
+class EventOut(BaseModel):
+    id: int
+    type: str
+    label: str
+    at: datetime
+    client_at: datetime | None
+    details: dict[str, object]
+    # Worth a look, never proof of anything.
+    notable: bool
+
+
+class SittingRowOut(BaseModel):
+    """One row of the examiners' live board."""
+
+    session_id: uuid.UUID
+    interview_id: uuid.UUID
+    code: str
+    candidate_id: uuid.UUID
+    candidate_name: str
+    candidate_email: str
+    state: str
+    chip: str
+    chip_label: str
+    consent: Literal["agreed", "declined", "withdrawn", "pending"]
+    email_approval: Literal["not_used", "pending", "approved"]
+    identity: Literal["not_used", "pending", "taken", "waived"]
+    identity_result: str | None
+    screen_share: Literal["not_used", "pending", "sharing", "stopped", "ended", "waived"]
+    fullscreen: Literal["not_used", "in", "out", "unknown"]
+    connection: Literal["ok", "lost", "none"]
+    focus_changes: int
+    blocked_attempts: int
+    needs_examiner: bool
+    last_event: EventOut | None
+    invitation_email: str | None
+    started_at: datetime | None
+    deadline_at: datetime | None
+    ended_at: datetime | None
+    percent: float | None
+    above_pass_mark: bool | None
+    decision: str | None
+
+
+class EvidenceOut(BaseModel):
+    id: uuid.UUID
+    kind: str
+    captured_at: datetime
+    size_bytes: int
+
+
+class ReportQuestionOut(BaseModel):
+    position: int
+    topic: str
+    stem: str
+    options: list[str]  # in the order this candidate saw them
+    chosen: int | None  # index into `options`
+    correct: int  # index into `options`
+    marks: int
+    open_ms: int
+    changes: int
+
+
+class ReportOut(BaseModel):
+    row: SittingRowOut
+    exam_id: uuid.UUID
+    exam_title: str
+    job_title: str
+    org_name: str
+    duration_minutes: int
+    pass_mark_percent: int
+    negative_marks: float
+    question_count: int
+    result: dict[str, object] | None
+    questions: list[ReportQuestionOut]
+    events: list[EventOut]
+    evidence: list[EvidenceOut]
+    evidence_retention_days: int
+    exceptions: list[dict[str, object]]
+    notes: str
+    decision: str | None
+    decision_label: str
+    identity_note: str
+    sorting_note: str = "Sorting aid, not a decision"
+
+
+# ------------------------------------------------------------------ candidate side
+
+
+class ExamPortalOut(BaseModel):
+    """What the candidate's page needs. Never a correct answer or a score."""
+
+    state: str
+    exam_title: str
+    org_name: str
+    candidate_name: str
+    duration_minutes: int
+    question_count: int
+    opens_at: datetime | None
+    closes_at: datetime | None
+    safeguards: Safeguards
+    # The onboarding steps this exam uses, in order, for the step indicator.
+    steps: list[str]
+    code: str | None
+    approval_email: str | None  # status of the latest approval email
+    device_missing: list[str]
+    waived: list[str]
+    clock: dict[str, object] | None
+    heartbeat_seconds: int
+    pause_allowance_seconds: int
+    # "received" once handed in. The score is not shown to candidates.
+    received: bool
+    ended_reason: str | None
+    # For the live, never-recorded view of the shared screen an examiner may open.
+    ice_servers: list[dict[str, object]] = Field(default_factory=list)
+
+
+class PaperOut(BaseModel):
+    questions: list[dict[str, object]]
+    answers: dict[int, int | None]
+    clock: dict[str, object]
+
+
+class AnswerIn(BaseModel):
+    position: int = Field(ge=0, lt=MAX_EXAM_QUESTIONS)
+    # Index of the chosen option as shown, or None to clear the answer.
+    option: int | None = Field(default=None, ge=0, lt=MAX_OPTIONS)
+    event_id: EventId
+    client_at: datetime | None = None
+
+
+class ClientEventIn(BaseModel):
+    type: Annotated[str, StringConstraints(pattern=r"^[a-z_]{3,40}$")]
+    event_id: EventId
+    client_at: datetime | None = None
+    details: dict[str, int] = Field(default_factory=dict, max_length=4)
+
+
+class ClientEventsIn(BaseModel):
+    events: list[ClientEventIn] = Field(min_length=1, max_length=50)
+
+
+class ExamDeviceCheckIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    browser: dict[str, bool] = Field(max_length=8)
+    network: dict[str, str | float | int | None] = Field(max_length=8)
+    # Present only when the exam uses the camera; the check never opens it otherwise.
+    camera: dict[str, str | float | int | None] | None = Field(default=None, max_length=8)
+
+
+class ScreenIn(BaseModel):
+    # What the browser reported for the shared surface; "unknown" when it reports nothing.
+    surface: Literal["monitor", "window", "browser", "unknown"]
+
+
+class TokenIn(BaseModel):
+    token: Annotated[str, StringConstraints(min_length=20, max_length=200)]
+
+
+class ApprovalInfoOut(BaseModel):
+    exam_title: str
+    org_name: str
+    candidate_name: str
+    conditions: list[dict[str, str]]
+
+
+class ApprovalResultOut(BaseModel):
+    approved: bool
+    next_step: str

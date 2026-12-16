@@ -1,0 +1,577 @@
+"""A sitting while it runs: the paper, the server clock, answers, events, pauses, the end
+and marking. Correct answers never leave this module towards a candidate."""
+
+from __future__ import annotations
+
+import random
+import uuid
+from datetime import datetime, timedelta
+from typing import Any
+
+from fastapi import HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.db import as_utc, utcnow
+from app.models import (
+    Exam,
+    ExamAnswer,
+    ExamResult,
+    ExamSession,
+    Interview,
+    Invitation,
+    Question,
+    QuestionVersion,
+    SessionEvent,
+)
+from app.models.enums import ActorType, ExamState, QuestionSelection
+from app.services import exam_sessions as sessions
+from app.services.exam_sessions import RUNNING, S, notify, record_event, transition
+
+# ------------------------------------------------------------------ the paper
+
+
+def _draw(db: Session, exam: Exam, rng: random.Random) -> list[QuestionVersion]:
+    if exam.selection == QuestionSelection.FIXED:
+        return [eq.version for eq in exam.questions]
+    out: list[QuestionVersion] = []
+    for topic, wanted in exam.per_topic.items():
+        pool = list(
+            db.scalars(
+                select(QuestionVersion)
+                .join(Question, Question.id == QuestionVersion.question_id)
+                .where(
+                    Question.org_id == exam.org_id,
+                    Question.archived_at.is_(None),
+                    Question.topic == topic,
+                    QuestionVersion.version == Question.version,
+                )
+                .order_by(QuestionVersion.id)
+            )
+        )
+        if len(pool) < wanted:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "this exam cannot start right now; please contact the hiring team",
+            )
+        out.extend(rng.sample(pool, wanted))
+    return out
+
+
+def build_paper(db: Session, exam: Exam) -> list[dict[str, Any]]:
+    """Choose and order the questions for one sitting. The result is stored on the sitting,
+    so reports show exactly what this candidate saw, in the order they saw it."""
+    rng = random.SystemRandom()
+    versions = _draw(db, exam, rng)
+    if exam.shuffle_questions:
+        rng.shuffle(versions)
+    served = []
+    for v in versions:
+        order = list(range(len(v.options)))
+        if exam.shuffle_options:
+            rng.shuffle(order)
+        served.append({"version_id": str(v.id), "options": order})
+    return served
+
+
+def _versions(db: Session, es: ExamSession) -> list[QuestionVersion]:
+    ids = [uuid.UUID(q["version_id"]) for q in es.served or []]
+    found = {
+        v.id: v for v in db.scalars(select(QuestionVersion).where(QuestionVersion.id.in_(ids)))
+    }
+    return [found[i] for i in ids]
+
+
+def paper_for_candidate(db: Session, es: ExamSession) -> list[dict[str, Any]]:
+    """What the candidate's browser receives: wording and options in served order. No
+    correct answers, no version ids, no original option positions."""
+    exam = sessions.exam_of(db, es)
+    out = []
+    for i, (q, v) in enumerate(zip(es.served or [], _versions(db, es), strict=True)):
+        out.append(
+            {
+                "position": i,
+                "topic": v.topic,
+                "stem": v.stem,
+                "options": [v.options[j] for j in q["options"]],
+                "marks": exam.marks_per_question or v.marks,
+            }
+        )
+    return out
+
+
+def answers_for_candidate(db: Session, es: ExamSession) -> dict[int, int | None]:
+    """{position: shown option index} for the candidate's own saved answers."""
+    out: dict[int, int | None] = {}
+    served = es.served or []
+    for a in db.scalars(select(ExamAnswer).where(ExamAnswer.session_id == es.id)):
+        if a.option_index is None or a.position >= len(served):
+            continue
+        out[a.position] = served[a.position]["options"].index(a.option_index)
+    return out
+
+
+# ------------------------------------------------------------------ the clock
+
+
+def _allowance_left_ms(es: ExamSession) -> int:
+    return max(0, get_settings().exam_pause_allowance_seconds * 1000 - int(es.pause_used_ms or 0))
+
+
+def effective_deadline(es: ExamSession, now: datetime | None = None) -> datetime | None:
+    """The deadline on the server's clock. While paused it moves with the pause, up to what
+    is left of the sitting's pause allowance."""
+    if es.deadline_at is None:
+        return None
+    deadline = as_utc(es.deadline_at)
+    if es.paused_at is not None:
+        now = now or utcnow()
+        paused_ms = max(0, int((now - as_utc(es.paused_at)).total_seconds() * 1000))
+        deadline += timedelta(milliseconds=min(paused_ms, _allowance_left_ms(es)))
+    return deadline
+
+
+def clock(es: ExamSession, now: datetime | None = None) -> dict[str, Any]:
+    now = now or utcnow()
+    deadline = effective_deadline(es, now)
+    remaining = None if deadline is None else max(0, int((deadline - now).total_seconds() * 1000))
+    paused_ms = 0
+    if es.paused_at is not None:
+        paused_ms = max(0, int((now - as_utc(es.paused_at)).total_seconds() * 1000))
+    left = max(0, _allowance_left_ms(es) - paused_ms)
+    return {
+        "server_now": now,
+        "started_at": es.started_at,
+        "deadline_at": deadline,
+        "remaining_ms": remaining,
+        "paused": es.paused_at is not None,
+        "pause_allowance_left_ms": left,
+        # The allowance ran out during this pause: an examiner must allow continuing.
+        "needs_examiner": es.paused_at is not None and left == 0 and not es.continue_allowed,
+    }
+
+
+def enforce(db: Session, es: ExamSession, now: datetime | None = None) -> bool:
+    """End the sitting if its deadline has passed. Called on every read and write, so a
+    late sweep can never let a late answer in. Returns whether it ended it."""
+    if es.state not in RUNNING:
+        return False
+    deadline = effective_deadline(es, now)
+    if deadline is None or (now or utcnow()) < deadline:
+        return False
+    finish(db, es, S.EXPIRED)
+    return True
+
+
+def require_running(db: Session, es: ExamSession) -> None:
+    if enforce(db, es):
+        db.commit()
+    if es.state not in RUNNING:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam is not running")
+
+
+# ------------------------------------------------------------------ start, pause, resume
+
+
+def start(db: Session, es: ExamSession, iv: Interview) -> None:
+    if es.state != S.READY:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam is not ready to start")
+    sessions.require_agreement(db, iv)
+    exam = sessions.exam_of(db, es)
+    now = utcnow()
+    if exam.archived_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam is closed")
+    if exam.opens_at is not None and now < as_utc(exam.opens_at):
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam has not opened yet")
+    if exam.closes_at is not None and now >= as_utc(exam.closes_at):
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam has closed")
+    es.served = build_paper(db, exam)
+    es.started_at = now
+    es.deadline_at = now + timedelta(minutes=exam.duration_minutes)
+    es.last_heartbeat_at = now
+    es.connection_lost = False
+    transition(db, es, S.ACTIVE)
+    notify(db, es, "exam_started")
+
+
+def pause(db: Session, es: ExamSession, reason: str, **details: Any) -> None:
+    """Stop the clock and hide the questions (screen sharing stopped)."""
+    if es.state != S.ACTIVE:
+        return
+    es.paused_at = utcnow()
+    es.pause_reason = reason
+    es.continue_allowed = False
+    record_event(db, es, "screen_share_stopped", details)
+    transition(db, es, S.INTERRUPTED, reason=reason)
+
+
+def resume(db: Session, es: ExamSession, **details: Any) -> None:
+    if es.state != S.INTERRUPTED or es.paused_at is None:
+        return
+    now = utcnow()
+    paused_ms = max(0, int((now - as_utc(es.paused_at)).total_seconds() * 1000))
+    left = _allowance_left_ms(es)
+    if paused_ms >= left and not es.continue_allowed:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "the pause allowance for this exam is used up; an examiner must allow it to continue",
+        )
+    credited = min(paused_ms, left)
+    if es.deadline_at is not None:
+        es.deadline_at = as_utc(es.deadline_at) + timedelta(milliseconds=credited)
+    es.pause_used_ms = int(es.pause_used_ms or 0) + credited
+    es.paused_at = None
+    es.pause_reason = None
+    es.continue_allowed = False
+    record_event(
+        db,
+        es,
+        "screen_share_resumed",
+        {**details, "paused_ms": paused_ms, "clock_stopped_ms": credited},
+    )
+    transition(db, es, S.ACTIVE)
+
+
+def add_time(db: Session, es: ExamSession, minutes: int) -> None:
+    if es.state not in RUNNING or es.deadline_at is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam is not running")
+    ms = minutes * 60_000
+    es.deadline_at = as_utc(es.deadline_at) + timedelta(milliseconds=ms)
+    es.extra_time_ms = int(es.extra_time_ms or 0) + ms
+    record_event(db, es, "time_added", {"minutes": minutes})
+    notify(db, es, "exam_clock_changed")
+
+
+# ------------------------------------------------------------------ answers and events
+
+
+def save_answer(
+    db: Session,
+    es: ExamSession,
+    position: int,
+    shown_index: int | None,
+    client_event_id: str,
+    client_at: datetime | None,
+) -> None:
+    if es.state != S.ACTIVE:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam is paused or has ended")
+    served = es.served or []
+    if not 0 <= position < len(served):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown question")
+    order = served[position]["options"]
+    if shown_index is not None and not 0 <= shown_index < len(order):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown option")
+    option = None if shown_index is None else int(order[shown_index])
+    current = db.scalar(
+        select(ExamAnswer)
+        .where(ExamAnswer.session_id == es.id, ExamAnswer.position == position)
+        .with_for_update()
+    )
+    before = current.option_index if current else None
+    kind = (
+        "answer_cleared"
+        if option is None
+        else "answer_selected"
+        if before is None
+        else "answer_changed"
+    )
+    # The event id makes the save idempotent: a retry of the same save changes nothing.
+    if not record_event(
+        db,
+        es,
+        kind,
+        {"position": position, "option": option},
+        client_event_id=client_event_id,
+        client_at=client_at,
+    ):
+        return
+    if current is None:
+        db.add(ExamAnswer(session_id=es.id, position=position, option_index=option))
+    elif before != option:
+        current.option_index = option
+        current.changes += 1
+        current.saved_at = utcnow()
+
+
+# Events the candidate's browser may report, with the agreement category each needs and the
+# only detail fields kept. Anything else is refused, so the page cannot be made to send more.
+CLIENT_EVENTS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "question_opened": ("exam_activity", ("position",)),
+    "first_interaction": ("exam_activity", ("position",)),
+    "page_hidden": ("exam_fullscreen", ()),
+    "page_visible": ("exam_fullscreen", ("duration_ms",)),
+    "focus_lost": ("exam_fullscreen", ()),
+    "focus_regained": ("exam_fullscreen", ("duration_ms",)),
+    "fullscreen_left": ("exam_fullscreen", ()),
+    "fullscreen_entered": ("exam_fullscreen", ("duration_ms",)),
+    "copy_blocked": ("exam_copy_block", ("count",)),
+    "cut_blocked": ("exam_copy_block", ("count",)),
+    "paste_blocked": ("exam_copy_block", ("count",)),
+    "context_menu_blocked": ("exam_copy_block", ("count",)),
+    "drop_blocked": ("exam_copy_block", ("count",)),
+    "shortcut_blocked": ("exam_copy_block", ("count",)),
+    "camera_interrupted": ("exam_snapshots", ()),
+    "camera_restored": ("exam_snapshots", ("duration_ms",)),
+}
+
+
+def ingest_event(
+    db: Session,
+    es: ExamSession,
+    iv: Interview,
+    type_: str,
+    details: dict[str, Any],
+    client_event_id: str,
+    client_at: datetime | None,
+) -> bool:
+    spec = CLIENT_EVENTS.get(type_)
+    if spec is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown event")
+    scope, fields = spec
+    if not sessions.scope_on(iv, scope):
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam does not record that")
+    kept: dict[str, Any] = {}
+    for f in fields:
+        v = details.get(f)
+        if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 86_400_000:
+            kept[f] = v
+    if "position" in fields and not 0 <= kept.get("position", -1) < len(es.served or []):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown question")
+    new = record_event(db, es, type_, kept, client_event_id=client_event_id, client_at=client_at)
+    if new and type_ in WORTH_A_LOOK:
+        notify(db, es)
+    return new
+
+
+# Events that put a "Warning" chip on the live board for a while: worth a look, never proof.
+WORTH_A_LOOK = frozenset(
+    {
+        "page_hidden",
+        "focus_lost",
+        "fullscreen_left",
+        "copy_blocked",
+        "cut_blocked",
+        "paste_blocked",
+        "context_menu_blocked",
+        "drop_blocked",
+        "shortcut_blocked",
+        "camera_interrupted",
+        "connection_lost",
+    }
+)
+
+
+def heartbeat(db: Session, es: ExamSession) -> None:
+    es.last_heartbeat_at = utcnow()
+    if es.connection_lost:
+        es.connection_lost = False
+        record_event(db, es, "connection_restored")
+        notify(db, es)
+
+
+# ------------------------------------------------------------------ the end
+
+
+def finish(db: Session, es: ExamSession, how: ExamState) -> None:
+    """Submit or expire a running sitting, mark it and complete it. From this moment the
+    server accepts no more answers, events, heartbeats or snapshots for it."""
+    if es.state not in RUNNING:
+        return
+    now = utcnow()
+    if es.paused_at is not None:
+        es.paused_at = None
+        es.pause_reason = None
+    es.ended_at = now
+    if how == S.SUBMITTED:
+        es.submitted_at = now
+    actor = ActorType.CANDIDATE if how == S.SUBMITTED else ActorType.SYSTEM
+    transition(db, es, how, actor_type=actor)
+    mark(db, es)
+    transition(db, es, S.COMPLETED, actor_type=ActorType.SYSTEM)
+    notify(db, es, "exam_ended", reason="submitted" if how == S.SUBMITTED else "time_up")
+    iv = db.get(Interview, es.interview_id)
+    if iv is not None:
+        from app.services.email import queue_email
+
+        queue_email(db, interview=iv, template="exam_received")
+
+
+def sweep(db: Session) -> dict[str, int]:
+    """Scheduled housekeeping: end sittings past their deadline, note lost connections, and
+    close sittings that were never started before the exam or the invitation ran out."""
+    now = utcnow()
+    s = get_settings()
+    out = {"expired": 0, "lost": 0, "abandoned": 0}
+    lost_before = now - timedelta(seconds=s.exam_connection_lost_seconds)
+    for es in db.scalars(select(ExamSession).where(ExamSession.state.in_(list(RUNNING)))):
+        if enforce(db, es, now):
+            out["expired"] += 1
+            continue
+        beat = es.last_heartbeat_at
+        if not es.connection_lost and beat is not None and as_utc(beat) < lost_before:
+            es.connection_lost = True
+            record_event(
+                db, es, "connection_lost", {"silent_s": int((now - as_utc(beat)).total_seconds())}
+            )
+            notify(db, es)
+            out["lost"] += 1
+    for es in db.scalars(
+        select(ExamSession).where(ExamSession.state.in_(list(sessions.PRE_START)))
+    ):
+        exam = sessions.exam_of(db, es)
+        closed = exam.closes_at is not None and as_utc(exam.closes_at) <= now
+        # An unopened invitation whose link lapsed stays "invited": HR can send a new link.
+        if not closed and es.state != S.INVITED:
+            live_link = db.scalar(
+                select(Invitation.id)
+                .where(
+                    Invitation.interview_id == es.interview_id,
+                    Invitation.revoked_at.is_(None),
+                    Invitation.expires_at > now,
+                )
+                .limit(1)
+            )
+            closed = live_link is None
+        if closed:
+            es.ended_at = now
+            transition(db, es, S.EXPIRED, actor_type=ActorType.SYSTEM, reason="not started in time")
+            out["abandoned"] += 1
+    return out
+
+
+# ------------------------------------------------------------------ marking
+
+
+def _timing(db: Session, es: ExamSession, n: int) -> dict[str, Any]:
+    """How long each question was open. This is time the question was on screen, not
+    thinking time: nobody can measure that."""
+    events = list(
+        db.scalars(
+            select(SessionEvent)
+            .where(
+                SessionEvent.session_id == es.id,
+                SessionEvent.type.in_(["question_opened", "first_interaction"]),
+            )
+            .order_by(SessionEvent.at, SessionEvent.id)
+        )
+    )
+    open_ms = [0] * n
+    first_ms: list[int | None] = [None] * n
+    end = as_utc(es.ended_at) if es.ended_at else utcnow()
+    opened = [e for e in events if e.type == "question_opened"]
+    for i, e in enumerate(opened):
+        pos = int(e.details.get("position", -1))
+        if not 0 <= pos < n:
+            continue
+        until = as_utc(opened[i + 1].at) if i + 1 < len(opened) else end
+        open_ms[pos] += max(0, int((until - as_utc(e.at)).total_seconds() * 1000))
+    last_open: dict[int, datetime] = {}
+    for e in events:
+        pos = int(e.details.get("position", -1))
+        if not 0 <= pos < n:
+            continue
+        if e.type == "question_opened":
+            last_open.setdefault(pos, as_utc(e.at))
+        elif first_ms[pos] is None and pos in last_open:
+            first_ms[pos] = max(0, int((as_utc(e.at) - last_open[pos]).total_seconds() * 1000))
+    seen = [m for m in open_ms if m > 0]
+    longest = max(range(n), key=lambda i: open_ms[i]) if seen else None
+    early = None
+    if es.deadline_at is not None and es.ended_at is not None:
+        early = int((as_utc(es.deadline_at) - as_utc(es.ended_at)).total_seconds() * 1000)
+    return {
+        "label": "time the question was open",
+        "open_ms": open_ms,
+        "first_interaction_ms": first_ms,
+        "average_open_ms": int(sum(seen) / len(seen)) if seen else None,
+        "longest": None if longest is None else {"position": longest, "open_ms": open_ms[longest]},
+        "finished_early_ms": early,
+    }
+
+
+def score(
+    questions: list[tuple[str, int, int]],
+    answers: dict[int, int | None],
+    *,
+    negative_marks: float,
+    pass_mark_percent: int,
+) -> dict[str, Any]:
+    """Pure marking. `questions` is [(topic, correct option index, marks)] in served order;
+    `answers` maps position to the chosen option index (missing or None: unanswered).
+
+    Correct: the question's marks. Wrong: zero, or minus `negative_marks` when the exam uses
+    minus marks. Unanswered: always zero. The percentage is of the total and never below 0.
+    """
+    correct = wrong = unanswered = 0
+    marks = minus = 0.0
+    topics: dict[str, dict[str, Any]] = {}
+    for pos, (topic, right, worth) in enumerate(questions):
+        t = topics.setdefault(
+            topic,
+            {"topic": topic, "correct": 0, "wrong": 0, "unanswered": 0, "marks": 0.0, "total": 0},
+        )
+        t["total"] += worth
+        chosen = answers.get(pos)
+        if chosen is None:
+            unanswered += 1
+            t["unanswered"] += 1
+        elif chosen == right:
+            correct += 1
+            marks += worth
+            t["correct"] += 1
+            t["marks"] += worth
+        else:
+            wrong += 1
+            minus += negative_marks
+            t["wrong"] += 1
+            t["marks"] -= negative_marks
+    total = float(sum(q[2] for q in questions))
+    net = marks - minus
+    percent = round(max(0.0, net) / total * 100, 2) if total else 0.0
+    per_topic = []
+    for t in topics.values():
+        t["marks"] = round(t["marks"], 2)
+        t["percent"] = round(max(0.0, t["marks"]) / t["total"] * 100, 2) if t["total"] else 0.0
+        per_topic.append(t)
+    return {
+        "correct": correct,
+        "wrong": wrong,
+        "unanswered": unanswered,
+        "marks": round(net, 2),
+        "minus_marks": round(minus, 2),
+        "total_marks": total,
+        "percent": percent,
+        "above_pass_mark": percent >= pass_mark_percent,
+        "per_topic": per_topic,
+    }
+
+
+def mark(db: Session, es: ExamSession) -> ExamResult:
+    exam = sessions.exam_of(db, es)
+    versions = _versions(db, es)
+    questions = [(v.topic, v.correct_index, exam.marks_per_question or v.marks) for v in versions]
+    answers = {
+        a.position: a.option_index
+        for a in db.scalars(select(ExamAnswer).where(ExamAnswer.session_id == es.id))
+    }
+    s = score(
+        questions,
+        answers,
+        negative_marks=exam.negative_marks,
+        pass_mark_percent=exam.pass_mark_percent,
+    )
+    result = db.scalar(select(ExamResult).where(ExamResult.session_id == es.id))
+    if result is None:
+        result = ExamResult(session_id=es.id, **s, timing={})
+        db.add(result)
+    else:
+        for k, v in s.items():
+            setattr(result, k, v)
+    changed = sum(
+        int(a.changes) for a in db.scalars(select(ExamAnswer).where(ExamAnswer.session_id == es.id))
+    )
+    result.timing = {**_timing(db, es, len(versions)), "answers_changed": changed}
+    result.marked_at = utcnow()
+    db.flush()
+    return result

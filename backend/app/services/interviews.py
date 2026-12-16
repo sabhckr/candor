@@ -23,6 +23,7 @@ from app.models import (
 )
 from app.models.enums import (
     ActorType,
+    AssessmentKind,
     ConsentAction,
     InterviewMode,
     InterviewStatus,
@@ -131,6 +132,11 @@ def refresh_status(db: Session, interview: Interview) -> None:
     """Recompute pre-interview status from consent and device check. Never touches
     in-progress or terminal interviews."""
     if interview.status in TERMINAL or interview.status == InterviewStatus.IN_PROGRESS:
+        return
+    if interview.kind == AssessmentKind.EXAM:
+        # An exam sitting's status follows its own state machine (services/exam_sessions).
+        if interview.status == InterviewStatus.SCHEDULED:
+            interview.status = InterviewStatus.INVITED
         return
     has_invite = db.scalar(
         select(func.count()).select_from(Invitation).where(Invitation.interview_id == interview.id)

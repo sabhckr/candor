@@ -12,15 +12,18 @@ match is a fact about a program name, not about what the candidate did with it.
 
 from __future__ import annotations
 
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
-AppCategory = Literal["remote_control", "virtual_camera", "streaming", "ai_assistant"]
+AppCategory = Literal[
+    "remote_control", "virtual_camera", "streaming", "ai_assistant", "system_monitor"
+]
 
 CATEGORY_LABELS: dict[AppCategory, str] = {
     "remote_control": "Remote control",
     "virtual_camera": "Virtual camera",
     "streaming": "Screen streaming",
     "ai_assistant": "AI assistant",
+    "system_monitor": "System monitor (only when an exam lists it)",
 }
 
 # Why an interviewer might want to know, and the ordinary reasons the app is running.
@@ -32,6 +35,8 @@ CATEGORY_CONTEXT: dict[AppCategory, str] = {
     "streaming": "Can send the screen elsewhere. Also used for recording and live streaming.",
     "ai_assistant": "A chat assistant that can answer questions. Many people keep one open "
     "for everyday work.",
+    "system_monitor": "Shows and stops running programs. Many people open one to see why "
+    "their computer is slow.",
 }
 
 
@@ -43,9 +48,11 @@ class AppEntry(TypedDict):
     mac: list[str]
     windows: list[str]
     linux: list[str]
+    # Looked for only when an exam's settings include it; never in interviews.
+    optional: NotRequired[bool]
 
 
-APP_LIST_VERSION = "2026-12.1"
+APP_LIST_VERSION = "2026-12.2"
 
 APPS: tuple[AppEntry, ...] = (
     # Remote control
@@ -196,10 +203,40 @@ APPS: tuple[AppEntry, ...] = (
         "windows": ["Interview Coder"],
         "linux": [],
     },
+    # System monitors: optional entries, chosen per exam.
+    {
+        "id": "task_manager",
+        "name": "Task Manager",
+        "category": "system_monitor",
+        "mac": [],
+        "windows": ["Taskmgr"],
+        "linux": [],
+        "optional": True,
+    },
+    {
+        "id": "activity_monitor",
+        "name": "Activity Monitor",
+        "category": "system_monitor",
+        "mac": ["Activity Monitor"],
+        "windows": [],
+        "linux": [],
+        "optional": True,
+    },
+    {
+        "id": "linux_system_monitor",
+        "name": "System Monitor (GNOME, KDE, Xfce)",
+        "category": "system_monitor",
+        "mac": [],
+        "windows": [],
+        "linux": ["gnome-system-monitor", "plasma-systemmonitor", "ksysguard", "xfce4-taskmanager"],
+        "optional": True,
+    },
 )
 
 APP_IDS = frozenset(a["id"] for a in APPS)
 APPS_BY_ID: dict[str, AppEntry] = {a["id"]: a for a in APPS}
+# What an interview's app check looks for, and an exam's when HR chose nothing else.
+DEFAULT_APP_IDS = tuple(a["id"] for a in APPS if not a.get("optional"))
 
 
 def agreement_summary() -> list[dict[str, str | list[str]]]:

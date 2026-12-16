@@ -26,6 +26,7 @@ from app.schemas.exams import (
     TopicOut,
 )
 from app.services import audit
+from app.services import exam_sessions as sessions
 from app.services import exams as svc
 
 router = APIRouter(prefix="/api", tags=["exams"])
@@ -219,9 +220,19 @@ def update_exam(
     exam = _exam(db, ctx, exam_id)
     if exam.archived_at is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "this exam is archived")
+    before = svc.locked_fields(exam)
     svc.apply_exam(db, ctx.user, exam, body)
     db.flush()
-    _audit(db, ctx, "exam.updated", "exam", exam.id)
+    if svc.locked_fields(exam) != before and sessions.exam_has_started_sittings(db, exam.id):
+        # Candidates must all sit the same exam under the same conditions.
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "a candidate has already started this exam, so its questions, marking, time "
+            "limit and safeguards can no longer change; the title, window and pass mark can",
+        )
+    resynced = sessions.sync_safeguards(db, exam)
+    _audit(db, ctx, "exam.updated", "exam", exam.id, sittings_to_agree_again=resynced)
     db.commit()
     return svc.exam_out(db, exam)
 
@@ -235,6 +246,8 @@ def use_latest_questions(
     exam = _exam(db, ctx, exam_id)
     if exam.archived_at is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "this exam is archived")
+    if sessions.exam_has_started_sittings(db, exam.id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "a candidate has already started this exam")
     moved = svc.refresh_pins(db, exam)
     if moved:
         db.flush()

@@ -13,6 +13,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Float,
     ForeignKey,
@@ -24,7 +25,14 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base, utcnow
-from app.models.enums import Difficulty, QuestionSelection, enum_column
+from app.models.enums import (
+    Difficulty,
+    EmailStatus,
+    ExamState,
+    JobStatus,
+    QuestionSelection,
+    enum_column,
+)
 
 
 class Question(Base):
@@ -120,3 +128,224 @@ class ExamQuestion(Base):
     position: Mapped[int] = mapped_column(Integer, default=0)
 
     version: Mapped[QuestionVersion] = relationship()
+
+
+class ExamSession(Base):
+    """One candidate's sitting of one exam. Exactly one per assessment (unique), so an
+    invitation link can never create a second sitting."""
+
+    __tablename__ = "exam_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    interview_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("interviews.id"), unique=True)
+    exam_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("exams.id"), index=True)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    state: Mapped[ExamState] = mapped_column(enum_column(ExamState), default=ExamState.INVITED)
+    state_changed_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+    # Short code shown in the watermark and on reports (not a credential).
+    code: Mapped[str] = mapped_column(String(12), index=True)
+    approved_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # The server's clock decides the exam; the candidate's computer only displays it.
+    started_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    deadline_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # A screen-share pause stops the clock, up to an allowance for the whole sitting.
+    paused_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    pause_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    pause_used_ms: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), default=0
+    )
+    # Set by HR to let a sitting continue after the pause allowance ran out.
+    continue_allowed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Time HR added back, with an audited reason.
+    extra_time_ms: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), default=0
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # What this candidate was served: [{"version_id": "...", "options": [2, 0, 1, 3]}, ...],
+    # where "options" maps shown position to the option's index in the question version.
+    served: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    connection_lost: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Required checks HR allowed to be skipped: {"device_check": "<exception id>"}.
+    exceptions: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+
+
+class ApprovalToken(Base):
+    """A one-time email approval link. Only the token's digest is stored."""
+
+    __tablename__ = "approval_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    interview_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("interviews.id"), index=True)
+    candidate_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("candidates.id"))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column()
+    used_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    superseded_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+
+
+class JobRecord(Base):
+    """Background work, queued in the same transaction as the change that needs it."""
+
+    __tablename__ = "job_queue"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    kind: Mapped[str] = mapped_column(String(60))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    status: Mapped[JobStatus] = mapped_column(
+        enum_column(JobStatus), default=JobStatus.QUEUED, index=True
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=5)
+    run_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
+    locked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class EmailMessage(Base):
+    """Delivery record of one email. The body is not stored: it can contain a one-time link."""
+
+    __tablename__ = "email_messages"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    interview_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("interviews.id"), nullable=True, index=True
+    )
+    template: Mapped[str] = mapped_column(String(40))
+    to_email: Mapped[str] = mapped_column(String(320))
+    subject: Mapped[str] = mapped_column(String(300), default="")
+    status: Mapped[EmailStatus] = mapped_column(
+        enum_column(EmailStatus), default=EmailStatus.QUEUED
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+    sent_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class ExamAnswer(Base):
+    """The current answer to one served question. Its history is in `session_events`."""
+
+    __tablename__ = "exam_answers"
+    __table_args__ = (UniqueConstraint("session_id", "position"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("exam_sessions.id"), index=True)
+    # Index into the sitting's `served` list.
+    position: Mapped[int] = mapped_column(Integer)
+    # Index of the chosen option in the question version (not the shuffled position);
+    # None when the candidate cleared the answer.
+    option_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    changes: Mapped[int] = mapped_column(Integer, default=0)
+    saved_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+
+
+class SessionEvent(Base):
+    """Append-only activity record of a sitting. `client_event_id` is unique per sitting, so
+    a retried request never stores an event twice."""
+
+    __tablename__ = "session_events"
+    __table_args__ = (UniqueConstraint("session_id", "client_event_id"),)
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("exam_sessions.id"), index=True)
+    type: Mapped[str] = mapped_column(String(40))
+    # Server time is the order of record; the client's time is kept when it sent one.
+    at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+    client_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    client_event_id: Mapped[str] = mapped_column(String(64))
+
+
+class EvidenceItem(Base):
+    """An encrypted still: a camera snapshot or the identity photo. Each has its own key,
+    wrapped by the server's master key, exactly as recordings do. Rows and files are
+    hard-deleted by the retention job."""
+
+    __tablename__ = "evidence_items"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("exam_sessions.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # "snapshot" | "id_photo"
+    mime_type: Mapped[str] = mapped_column(String(40))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    wrapped_key: Mapped[str] = mapped_column(String(200))
+    storage_key: Mapped[str] = mapped_column(String(300))
+    captured_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False, index=True)
+
+
+class RetentionLog(Base):
+    """What the retention job deleted: counts only, never the content."""
+
+    __tablename__ = "retention_log"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    deleted: Mapped[int] = mapped_column(Integer)
+    older_than: Mapped[datetime] = mapped_column()
+    ran_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+
+
+class ExamException(Base):
+    """HR allowed a sitting to go on although a required check failed. Always with a reason."""
+
+    __tablename__ = "exam_exceptions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("exam_sessions.id"), index=True)
+    check: Mapped[str] = mapped_column(String(40))
+    reason: Mapped[str] = mapped_column(Text)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+
+
+class ExamResult(Base):
+    """Marked by the server when a sitting is submitted or its time runs out."""
+
+    __tablename__ = "exam_results"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("exam_sessions.id"), unique=True)
+    correct: Mapped[int] = mapped_column(Integer)
+    wrong: Mapped[int] = mapped_column(Integer)
+    unanswered: Mapped[int] = mapped_column(Integer)
+    marks: Mapped[float] = mapped_column(Float)
+    minus_marks: Mapped[float] = mapped_column(Float, default=0.0)
+    total_marks: Mapped[float] = mapped_column(Float)
+    percent: Mapped[float] = mapped_column(Float)
+    # A label only ("Above pass mark" / "Below pass mark"). Never a decision.
+    above_pass_mark: Mapped[bool] = mapped_column(Boolean)
+    per_topic: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    timing: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    marked_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+
+
+class ExamReview(Base):
+    """What people concluded: notes, the identity comparison and the decision. Nothing here
+    is ever set by the system."""
+
+    __tablename__ = "exam_reviews"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("exam_sessions.id"), unique=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    # None means "Waiting for HR".
+    decision: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    identity_result: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    identity_note: Mapped[str] = mapped_column(Text, default="")
+    identity_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    identity_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)

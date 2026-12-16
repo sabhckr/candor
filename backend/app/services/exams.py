@@ -301,6 +301,20 @@ def apply_exam(db: Session, user: User, exam: Exam, body: ExamIn) -> None:
     ]
 
 
+def locked_fields(exam: Exam) -> dict[str, object]:
+    """What may not change once a candidate has started the exam."""
+    return {
+        "duration": exam.duration_minutes,
+        "marks_per_question": exam.marks_per_question,
+        "negative_marks": exam.negative_marks,
+        "selection": str(exam.selection),
+        "per_topic": dict(exam.per_topic or {}),
+        "shuffle": (exam.shuffle_questions, exam.shuffle_options),
+        "safeguards": dict(exam.safeguards or {}),
+        "questions": [str(q.question_version_id) for q in exam.questions],
+    }
+
+
 def refresh_pins(db: Session, exam: Exam) -> int:
     """Move a fixed-list exam to the latest version of each question. Returns how many moved."""
     moved = 0

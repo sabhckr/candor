@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Badge, Button, cx, ErrorText } from "@/components/ui";
+import { Badge, Button, cx, ErrorText, NotYetBuilt } from "@/components/ui";
 import { api, type Exam, type Job, type Question, type Safeguards } from "@/lib/api";
 import {
   CAMERA_EVIDENCE,
@@ -181,6 +181,13 @@ export function ExamEditor({ existing = false }: { existing?: boolean }) {
         <Link href="/dashboard/exams" className="text-sm text-ink-2 hover:underline">← Exams</Link>
         <h1 className="mt-2 font-display text-4xl">{id ? d.title || "Exam" : "New exam"}</h1>
         {archived && <p className="mt-2"><Badge tone="warn">Archived: read only</Badge></p>}
+        {id && !archived && (
+          <p className="mt-3">
+            <Link href={`/dashboard/exams/${id}/board`} className="inline-flex items-center rounded-[10px] border border-accent bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-strong">
+              Candidates and live board
+            </Link>
+          </p>
+        )}
       </div>
 
       <fieldset disabled={archived} className="space-y-8">
@@ -381,6 +388,12 @@ export function ExamEditor({ existing = false }: { existing?: boolean }) {
               );
             })}
           </div>
+          {(d.safeguards.helper || d.safeguards.camera_evidence === "video") && (
+            <NotYetBuilt title="Desktop helper and video recording in exams">
+              These two are saved with the exam but are not available for exams yet. Candidates cannot be
+              invited while either is switched on. Snapshots, screen sharing and every other safeguard work.
+            </NotYetBuilt>
+          )}
           {d.safeguards.helper && (
             <fieldset className="rounded-xl border border-line p-4">
               <legend className="label px-1">Apps the helper looks for</legend>

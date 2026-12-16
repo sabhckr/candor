@@ -495,6 +495,599 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/candidates/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Candidates
+         * @description Check a CSV of candidates (name, email, position) and show every row. With `confirm`,
+         *     create the new ones, but only when no row has an error.
+         */
+        post: operations["import_candidates_api_candidates_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exams/{exam_id}/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assign Exam
+         * @description Give candidates a sitting of this exam and, unless told not to, email each one their
+         *     private link. A candidate who already has a sitting is left as they are.
+         */
+        post: operations["assign_exam_api_exams__exam_id__assign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exams/{exam_id}/sittings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sittings
+         * @description The live board's rows, and the results list. Any sort by score is a sorting aid, not
+         *     a decision.
+         */
+        get: operations["list_sittings_api_exams__exam_id__sittings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-sittings/{session_id}/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Invitation
+         * @description Email a fresh private link. Sending a new link stops the earlier one working.
+         */
+        post: operations["send_invitation_api_exam_sittings__session_id__invite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-sittings/{session_id}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Link
+         * @description A private link to hand over by another channel. Shown once; earlier links stop.
+         */
+        post: operations["create_link_api_exam_sittings__session_id__link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-sittings/{session_id}/exception": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Allow Exception */
+        post: operations["allow_exception_api_exam_sittings__session_id__exception_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-sittings/{session_id}/allow-continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Allow Continue
+         * @description Let a paused exam continue after its pause allowance ran out. The candidate still has
+         *     to share their screen again; this only removes the block.
+         */
+        post: operations["allow_continue_api_exam_sittings__session_id__allow_continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-sittings/{session_id}/add-time": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Time
+         * @description Give time back after an honest technical problem. Audited with its reason.
+         */
+        post: operations["add_time_api_exam_sittings__session_id__add_time_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-sittings/{session_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke */
+        post: operations["revoke_api_exam_sittings__session_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-sittings/{session_id}/identity-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Identity Review
+         * @description A person's comparison of the identity photo with the candidate. Never automatic.
+         */
+        post: operations["identity_review_api_exam_sittings__session_id__identity_review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-sittings/{session_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Review
+         * @description HR notes and the decision. The decision is only ever set here, by a person.
+         */
+        put: operations["save_review_api_exam_sittings__session_id__review_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-sittings/{session_id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Timeline */
+        get: operations["timeline_api_exam_sittings__session_id__timeline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-sittings/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Report */
+        get: operations["get_report_api_exam_sittings__session_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-evidence/{evidence_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * View Evidence
+         * @description A snapshot or identity photo, decrypted for an authorised viewer. Every view is
+         *     written to the audit log before the image is returned.
+         */
+        get: operations["view_evidence_api_exam_evidence__evidence_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-sittings/{session_id}/export.{fmt}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Report */
+        get: operations["export_report_api_exam_sittings__session_id__export__fmt__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exams/{exam_id}/results.xlsx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Results */
+        get: operations["export_results_api_exams__exam_id__results_xlsx_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Portal */
+        get: operations["portal_api_candidate_exam_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/approval/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Approval
+         * @description Send a new approval link. Earlier links stop working. Rate-limited per sitting.
+         */
+        post: operations["send_approval_api_candidate_exam_approval_send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/exam-approval/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approval Check
+         * @description Show what is about to be approved. Does not use the link up.
+         */
+        post: operations["approval_check_api_public_exam_approval_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/exam-approval/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approval Approve
+         * @description Use the one-time link: the sitting moves on, and the link never works again.
+         */
+        post: operations["approval_approve_api_public_exam_approval_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Identity Photo
+         * @description One still of the candidate holding photo ID, sent by their own click. A new photo
+         *     replaces the earlier one. A person compares it later; nothing is matched automatically.
+         */
+        post: operations["identity_photo_api_candidate_exam_identity_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/device-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Last Device Check */
+        get: operations["last_device_check_api_candidate_exam_device_check_get"];
+        put?: never;
+        /** Device Check */
+        post: operations["device_check_api_candidate_exam_device_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Screen Shared
+         * @description The candidate's browser reports that sharing started, and which surface it reports.
+         *     A window or a tab is refused with an explanation; where the browser does not say which
+         *     surface was chosen ("unknown"), that is recorded as such.
+         */
+        post: operations["screen_shared_api_candidate_exam_screen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/screen/stopped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Screen Stopped */
+        post: operations["screen_stopped_api_candidate_exam_screen_stopped_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start
+         * @description Start. The server sets the start time and the deadline; from here the activity
+         *     record, the heartbeat and (if the exam uses them) snapshots begin.
+         */
+        post: operations["start_api_candidate_exam_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/paper": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Paper
+         * @description The questions and this candidate's saved answers: what a refresh restores. While the
+         *     exam is paused the questions are withheld.
+         */
+        get: operations["paper_api_candidate_exam_paper_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Answer */
+        post: operations["save_answer_api_candidate_exam_answers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ingest Events */
+        post: operations["ingest_events_api_candidate_exam_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Heartbeat
+         * @description HTTP fallback for the socket's heartbeat. Answers with the server's clock, which is
+         *     the only clock that counts.
+         */
+        post: operations["heartbeat_api_candidate_exam_heartbeat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Snapshot */
+        post: operations["snapshot_api_candidate_exam_snapshots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit */
+        post: operations["submit_api_candidate_exam_submit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/candidate/session": {
         parameters: {
             query?: never;
@@ -1137,6 +1730,24 @@ export interface components {
             note: string;
             new_mode?: components["schemas"]["InterviewMode"] | null;
         };
+        /** AddTimeIn */
+        AddTimeIn: {
+            /** Minutes */
+            minutes: number;
+            /** Reason */
+            reason: string;
+        };
+        /** AnswerIn */
+        AnswerIn: {
+            /** Position */
+            position: number;
+            /** Option */
+            option?: number | null;
+            /** Event Id */
+            event_id: string;
+            /** Client At */
+            client_at?: string | null;
+        };
         /** AppListOut */
         AppListOut: {
             /** Version */
@@ -1164,6 +1775,50 @@ export interface components {
              * Format: date-time
              */
             expires_at: string;
+        };
+        /** ApprovalInfoOut */
+        ApprovalInfoOut: {
+            /** Exam Title */
+            exam_title: string;
+            /** Org Name */
+            org_name: string;
+            /** Candidate Name */
+            candidate_name: string;
+            /** Conditions */
+            conditions: {
+                [key: string]: string;
+            }[];
+        };
+        /** ApprovalResultOut */
+        ApprovalResultOut: {
+            /** Approved */
+            approved: boolean;
+            /** Next Step */
+            next_step: string;
+        };
+        /**
+         * AssessmentKind
+         * @enum {string}
+         */
+        AssessmentKind: "interview" | "exam";
+        /** AssignIn */
+        AssignIn: {
+            /** Candidate Ids */
+            candidate_ids: string[];
+            /**
+             * Send Invitations
+             * @default true
+             */
+            send_invitations: boolean;
+        };
+        /** AssignOut */
+        AssignOut: {
+            /** Assigned */
+            assigned: number;
+            /** Already Assigned */
+            already_assigned: number;
+            /** Emails Queued */
+            emails_queued: number;
         };
         /** AuditEventOut */
         AuditEventOut: {
@@ -1230,6 +1885,31 @@ export interface components {
             lighting: "ok" | "dim" | "bright" | "unknown";
             /** Frozen */
             frozen?: boolean | null;
+        };
+        /** CandidateImportIn */
+        CandidateImportIn: {
+            /** Content */
+            content: string;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
+        };
+        /** CandidateImportOut */
+        CandidateImportOut: {
+            /** Rows */
+            rows: components["schemas"]["CandidateRowOut"][];
+            /** New */
+            new: number;
+            /** Existing */
+            existing: number;
+            /** Invalid */
+            invalid: number;
+            /** Imported */
+            imported: number;
+            /** Candidate Ids */
+            candidate_ids: string[];
         };
         /** CandidateIn */
         CandidateIn: {
@@ -1309,6 +1989,37 @@ export interface components {
              * @default false
              */
             live_session_open: boolean;
+            /** @default interview */
+            kind: components["schemas"]["AssessmentKind"];
+        };
+        /** CandidateRowOut */
+        CandidateRowOut: {
+            /** Row */
+            row: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "new" | "existing" | "error";
+            /** Errors */
+            errors: string[];
+            /**
+             * Full Name
+             * @default
+             */
+            full_name: string;
+            /**
+             * Email
+             * @default
+             */
+            email: string;
+            /**
+             * Applied Position
+             * @default
+             */
+            applied_position: string;
+            /** Candidate Id */
+            candidate_id?: string | null;
         };
         /** CandidateTokenIn */
         CandidateTokenIn: {
@@ -1391,6 +2102,24 @@ export interface components {
             quick_tag?: boolean | null;
             /** Sort Order */
             sort_order?: number | null;
+        };
+        /** ClientEventIn */
+        ClientEventIn: {
+            /** Type */
+            type: string;
+            /** Event Id */
+            event_id: string;
+            /** Client At */
+            client_at?: string | null;
+            /** Details */
+            details?: {
+                [key: string]: number;
+            };
+        };
+        /** ClientEventsIn */
+        ClientEventsIn: {
+            /** Events */
+            events: components["schemas"]["ClientEventIn"][];
         };
         /** CompanionStatusOut */
         CompanionStatusOut: {
@@ -1581,6 +2310,60 @@ export interface components {
              */
             reason: "completed" | "abandoned";
         };
+        /** EventOut */
+        EventOut: {
+            /** Id */
+            id: number;
+            /** Type */
+            type: string;
+            /** Label */
+            label: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Client At */
+            client_at: string | null;
+            /** Details */
+            details: {
+                [key: string]: unknown;
+            };
+            /** Notable */
+            notable: boolean;
+        };
+        /** EvidenceOut */
+        EvidenceOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Captured At
+             * Format: date-time
+             */
+            captured_at: string;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /** ExamDeviceCheckIn */
+        ExamDeviceCheckIn: {
+            /** Browser */
+            browser: {
+                [key: string]: boolean;
+            };
+            /** Network */
+            network: {
+                [key: string]: string | number | null;
+            };
+            /** Camera */
+            camera?: {
+                [key: string]: string | number | null;
+            } | null;
+        };
         /** ExamIn */
         ExamIn: {
             /** Title */
@@ -1685,6 +2468,55 @@ export interface components {
             /** Questions */
             questions: components["schemas"]["ExamQuestionOut"][];
         };
+        /**
+         * ExamPortalOut
+         * @description What the candidate's page needs. Never a correct answer or a score.
+         */
+        ExamPortalOut: {
+            /** State */
+            state: string;
+            /** Exam Title */
+            exam_title: string;
+            /** Org Name */
+            org_name: string;
+            /** Candidate Name */
+            candidate_name: string;
+            /** Duration Minutes */
+            duration_minutes: number;
+            /** Question Count */
+            question_count: number;
+            /** Opens At */
+            opens_at: string | null;
+            /** Closes At */
+            closes_at: string | null;
+            safeguards: components["schemas"]["Safeguards"];
+            /** Steps */
+            steps: string[];
+            /** Code */
+            code: string | null;
+            /** Approval Email */
+            approval_email: string | null;
+            /** Device Missing */
+            device_missing: string[];
+            /** Waived */
+            waived: string[];
+            /** Clock */
+            clock: {
+                [key: string]: unknown;
+            } | null;
+            /** Heartbeat Seconds */
+            heartbeat_seconds: number;
+            /** Pause Allowance Seconds */
+            pause_allowance_seconds: number;
+            /** Received */
+            received: boolean;
+            /** Ended Reason */
+            ended_reason: string | null;
+            /** Ice Servers */
+            ice_servers?: {
+                [key: string]: unknown;
+            }[];
+        };
         /** ExamQuestionOut */
         ExamQuestionOut: {
             /**
@@ -1768,6 +2600,16 @@ export interface components {
              */
             updated_at: string;
         };
+        /** ExceptionIn */
+        ExceptionIn: {
+            /**
+             * Check
+             * @enum {string}
+             */
+            check: "identity" | "device_check" | "screen_share";
+            /** Reason */
+            reason: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1821,6 +2663,19 @@ export interface components {
              * @default
              */
             detail: string;
+        };
+        /** IdentityReviewIn */
+        IdentityReviewIn: {
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "matches" | "does_not_match" | "unclear";
+            /**
+             * Note
+             * @default
+             */
+            note: string;
         };
         /** ImportRowOut */
         ImportRowOut: {
@@ -2008,6 +2863,16 @@ export interface components {
             /** Competencies */
             competencies: components["schemas"]["CompetencyOut"][];
         };
+        /** LinkOut */
+        LinkOut: {
+            /** Url */
+            url: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
         /** LiveSessionOut */
         LiveSessionOut: {
             /**
@@ -2142,6 +3007,21 @@ export interface components {
             slug: string;
             /** Retention Days */
             retention_days: number;
+        };
+        /** PaperOut */
+        PaperOut: {
+            /** Questions */
+            questions: {
+                [key: string]: unknown;
+            }[];
+            /** Answers */
+            answers: {
+                [key: string]: number | null;
+            };
+            /** Clock */
+            clock: {
+                [key: string]: unknown;
+            };
         };
         /** PersonOut */
         PersonOut: {
@@ -2292,6 +3172,11 @@ export interface components {
          * @enum {string}
          */
         QuestionSelection: "fixed" | "per_topic";
+        /** ReasonIn */
+        ReasonIn: {
+            /** Reason */
+            reason: string;
+        };
         /** RecordingOut */
         RecordingOut: {
             /**
@@ -2326,21 +3211,84 @@ export interface components {
          * @enum {string}
          */
         RecordingStatus: "recording" | "finalising" | "ready" | "failed" | "deleted";
+        /** ReportOut */
+        ReportOut: {
+            row: components["schemas"]["SittingRowOut"];
+            /**
+             * Exam Id
+             * Format: uuid
+             */
+            exam_id: string;
+            /** Exam Title */
+            exam_title: string;
+            /** Job Title */
+            job_title: string;
+            /** Org Name */
+            org_name: string;
+            /** Duration Minutes */
+            duration_minutes: number;
+            /** Pass Mark Percent */
+            pass_mark_percent: number;
+            /** Negative Marks */
+            negative_marks: number;
+            /** Question Count */
+            question_count: number;
+            /** Result */
+            result: {
+                [key: string]: unknown;
+            } | null;
+            /** Questions */
+            questions: components["schemas"]["ReportQuestionOut"][];
+            /** Events */
+            events: components["schemas"]["EventOut"][];
+            /** Evidence */
+            evidence: components["schemas"]["EvidenceOut"][];
+            /** Evidence Retention Days */
+            evidence_retention_days: number;
+            /** Exceptions */
+            exceptions: {
+                [key: string]: unknown;
+            }[];
+            /** Notes */
+            notes: string;
+            /** Decision */
+            decision: string | null;
+            /** Decision Label */
+            decision_label: string;
+            /** Identity Note */
+            identity_note: string;
+            /**
+             * Sorting Note
+             * @default Sorting aid, not a decision
+             */
+            sorting_note: string;
+        };
+        /** ReportQuestionOut */
+        ReportQuestionOut: {
+            /** Position */
+            position: number;
+            /** Topic */
+            topic: string;
+            /** Stem */
+            stem: string;
+            /** Options */
+            options: string[];
+            /** Chosen */
+            chosen: number | null;
+            /** Correct */
+            correct: number;
+            /** Marks */
+            marks: number;
+            /** Open Ms */
+            open_ms: number;
+            /** Changes */
+            changes: number;
+        };
         /**
          * RequestStatus
          * @enum {string}
          */
         RequestStatus: "open" | "acknowledged" | "resolved";
-        /** ReviewIn */
-        ReviewIn: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "noted" | "dismissed" | "unreviewed";
-            /** Note */
-            note?: string | null;
-        };
         /**
          * ReviewStatus
          * @enum {string}
@@ -2403,6 +3351,14 @@ export interface components {
              */
             email_approval: boolean;
         };
+        /** ScreenIn */
+        ScreenIn: {
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "monitor" | "window" | "browser" | "unknown";
+        };
         /** SessionOut */
         SessionOut: {
             user: components["schemas"]["UserOut"];
@@ -2456,6 +3412,92 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * SittingRowOut
+         * @description One row of the examiners' live board.
+         */
+        SittingRowOut: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /**
+             * Interview Id
+             * Format: uuid
+             */
+            interview_id: string;
+            /** Code */
+            code: string;
+            /**
+             * Candidate Id
+             * Format: uuid
+             */
+            candidate_id: string;
+            /** Candidate Name */
+            candidate_name: string;
+            /** Candidate Email */
+            candidate_email: string;
+            /** State */
+            state: string;
+            /** Chip */
+            chip: string;
+            /** Chip Label */
+            chip_label: string;
+            /**
+             * Consent
+             * @enum {string}
+             */
+            consent: "agreed" | "declined" | "withdrawn" | "pending";
+            /**
+             * Email Approval
+             * @enum {string}
+             */
+            email_approval: "not_used" | "pending" | "approved";
+            /**
+             * Identity
+             * @enum {string}
+             */
+            identity: "not_used" | "pending" | "taken" | "waived";
+            /** Identity Result */
+            identity_result: string | null;
+            /**
+             * Screen Share
+             * @enum {string}
+             */
+            screen_share: "not_used" | "pending" | "sharing" | "stopped" | "ended" | "waived";
+            /**
+             * Fullscreen
+             * @enum {string}
+             */
+            fullscreen: "not_used" | "in" | "out" | "unknown";
+            /**
+             * Connection
+             * @enum {string}
+             */
+            connection: "ok" | "lost" | "none";
+            /** Focus Changes */
+            focus_changes: number;
+            /** Blocked Attempts */
+            blocked_attempts: number;
+            /** Needs Examiner */
+            needs_examiner: boolean;
+            last_event: components["schemas"]["EventOut"] | null;
+            /** Invitation Email */
+            invitation_email: string | null;
+            /** Started At */
+            started_at: string | null;
+            /** Deadline At */
+            deadline_at: string | null;
+            /** Ended At */
+            ended_at: string | null;
+            /** Percent */
+            percent: number | null;
+            /** Above Pass Mark */
+            above_pass_mark: boolean | null;
+            /** Decision */
+            decision: string | null;
+        };
         /** StaffCreateIn */
         StaffCreateIn: {
             /**
@@ -2468,6 +3510,11 @@ export interface components {
             role: components["schemas"]["Role"];
             /** Password */
             password: string;
+        };
+        /** TokenIn */
+        TokenIn: {
+            /** Token */
+            token: string;
         };
         /** TopicOut */
         TopicOut: {
@@ -2523,6 +3570,26 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** ReviewIn */
+        app__schemas__exams__ReviewIn: {
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /** Decision */
+            decision?: ("advance" | "hold" | "not_advance") | null;
+        };
+        /** ReviewIn */
+        app__schemas__live__ReviewIn: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "noted" | "dismissed" | "unreviewed";
+            /** Note */
+            note?: string | null;
         };
     };
     responses: never;
@@ -3541,6 +4608,933 @@ export interface operations {
             };
         };
     };
+    import_candidates_api_candidates_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CandidateImportIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateImportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assign_exam_api_exams__exam_id__assign_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exam_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sittings_api_exams__exam_id__sittings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exam_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SittingRowOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_invitation_api_exam_sittings__session_id__invite_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SittingRowOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_link_api_exam_sittings__session_id__link_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    allow_exception_api_exam_sittings__session_id__exception_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExceptionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SittingRowOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    allow_continue_api_exam_sittings__session_id__allow_continue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SittingRowOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_time_api_exam_sittings__session_id__add_time_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddTimeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SittingRowOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_api_exam_sittings__session_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SittingRowOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    identity_review_api_exam_sittings__session_id__identity_review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityReviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_review_api_exam_sittings__session_id__review_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["app__schemas__exams__ReviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    timeline_api_exam_sittings__session_id__timeline_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_report_api_exam_sittings__session_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    view_evidence_api_exam_evidence__evidence_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidence_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_report_api_exam_sittings__session_id__export__fmt__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                fmt: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_results_api_exams__exam_id__results_xlsx_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exam_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_api_candidate_exam_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamPortalOut"];
+                };
+            };
+        };
+    };
+    send_approval_api_candidate_exam_approval_send_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamPortalOut"];
+                };
+            };
+        };
+    };
+    approval_check_api_public_exam_approval_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TokenIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalInfoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approval_approve_api_public_exam_approval_approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TokenIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    identity_photo_api_candidate_exam_identity_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamPortalOut"];
+                };
+            };
+        };
+    };
+    last_device_check_api_candidate_exam_device_check_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    device_check_api_candidate_exam_device_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExamDeviceCheckIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamPortalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    screen_shared_api_candidate_exam_screen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScreenIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamPortalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    screen_stopped_api_candidate_exam_screen_stopped_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamPortalOut"];
+                };
+            };
+        };
+    };
+    start_api_candidate_exam_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperOut"];
+                };
+            };
+        };
+    };
+    paper_api_candidate_exam_paper_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperOut"];
+                };
+            };
+        };
+    };
+    save_answer_api_candidate_exam_answers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingest_events_api_candidate_exam_events_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientEventsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    heartbeat_api_candidate_exam_heartbeat_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    snapshot_api_candidate_exam_snapshots_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    submit_api_candidate_exam_submit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamPortalOut"];
+                };
+            };
+        };
+    };
     start_session_api_candidate_session_post: {
         parameters: {
             query?: never;
@@ -4029,7 +6023,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReviewIn"];
+                "application/json": components["schemas"]["app__schemas__live__ReviewIn"];
             };
         };
         responses: {

@@ -1,0 +1,166 @@
+# What Candor's exam safeguards can and cannot do
+
+Candidates take exams on their own computers, in an ordinary web browser. That sets hard
+limits. This page states them plainly. Nothing in the product, its emails or its documents
+should claim more than is written here.
+
+"Verified" means checked by an automated test or on real hardware, and says which. Anything
+else is marked **not verified**.
+
+## The short version
+
+| Candor can | Candor cannot |
+| --- | --- |
+| Run the same timed exam for every candidate, with the clock kept by the server | Lock the computer, or see other apps, tabs or windows |
+| Save each answer as it is chosen and restore it after a refresh or a dropped connection | Stop screenshots, screen recorders, or a phone pointed at the screen |
+| Record when the exam page was hidden, lost focus or left full screen, and for how long | See what the candidate switched to, or why |
+| Switch off copy, cut, paste, drag-and-drop and the right-click menu inside the exam page, and count attempts | Read or control the computer's own clipboard, or anything outside the exam page |
+| Pause the exam when screen sharing stops, and resume it | Force a screen share, choose the screen, or skip the browser's permission prompt |
+| Put the candidate's name and a session code faintly over each question | Prevent a watermarked photo being taken; it only makes one traceable |
+| Take a still from the camera at the agreed interval, if the exam uses snapshots | See anything between snapshots or outside the camera's view |
+| Keep correct answers on the server and mark there | Tell whether a second device, another person or an AI tool was used |
+| Keep a tamper-evident record of what happened and who looked at it | Prove misconduct. Every event is a reason to look, never proof |
+
+No event is turned into a judgement, no score of a candidate's conduct exists, and nothing
+rejects a candidate automatically.
+
+## By safeguard
+
+### Server clock and autosave
+- The server stores the start and the deadline and ends the exam itself. The page only
+  displays the time, counting down from the server's last answer using elapsed time, so
+  changing the computer's clock changes nothing. *Verified by API tests (a deadline moved
+  into the past ends the sitting and refuses a late answer) and by unit tests of the
+  countdown.*
+- Answers are saved one at a time, each with an id, so a retried save is stored once.
+  Saves made offline wait **in the page's memory** and are sent when the connection
+  returns. If the page is closed or reloaded while offline, those unsent choices are lost;
+  the page warns before closing in that case. Everything already saved is restored.
+
+### Full screen, tab and focus
+- Uses the browser's Fullscreen API, `visibilitychange`, `blur` and `focus`. A candidate
+  can leave full screen at any time (Esc); Candor records it and shows a button to return.
+- A system dialog, a notification, a second monitor or an accidental key press produce the
+  same events as deliberately switching away. The events cannot tell these apart.
+- **Not verified in a browser** for the exam page (the same mechanism is end-to-end tested
+  for interviews in Chrome).
+
+### Screen sharing
+- Only the browser can start sharing, through its own permission window, and the candidate
+  chooses what to share. Candor asks for the entire screen as a hint and then reads back
+  what was chosen.
+- **Chrome and Edge** report the chosen surface, so a window or a tab is refused with an
+  explanation and the candidate is asked again.
+- **Firefox and Safari** do not reliably report the surface
+  ([MDN: `MediaTrackSettings.displaySurface`, limited availability](https://developer.mozilla.org/en-US/docs/Web/API/MediaTrackSettings/displaySurface)).
+  There Candor records the surface as "unknown" and accepts the share: it cannot confirm
+  that the whole screen was shared. If whole-screen sharing must be certain, ask candidates
+  to use Chrome or Edge.
+- What the browser reports is taken on trust. A modified browser could report anything.
+- Sharing is live only and never recorded. The picture leaves the candidate's computer only
+  while an examiner has pressed **Watch screen** for that candidate. When nobody is
+  watching, nothing is sent; the share still has to stay on, which is what lets Candor
+  notice it stopping.
+- Watching uses a direct WebRTC connection. On networks that block direct connections it
+  needs a TURN server (`CANDOR_ICE_SERVERS`), which is not set up yet.
+- A second monitor is not captured when one screen is shared.
+- A page reload ends the share (browsers do not keep it), so the exam pauses and the
+  candidate shares again.
+- **Not verified in any browser.** Pausing, the clock, the allowance and resuming are
+  verified by API tests.
+
+### Copy and paste blocking
+- Blocks the `copy`, `cut`, `paste`, `contextmenu`, `dragstart` and `drop` events and the
+  usual Ctrl/Cmd shortcuts on the question area, and makes the question text unselectable.
+- It does not stop: a screenshot, a photo, retyping, browser developer tools, a browser
+  extension, or "view source". It discourages casual copying; it is not protection.
+- Clipboard contents are never read. Only a count and a time are recorded.
+- **Not verified in a browser.**
+
+### Watermark
+- Faint text over the questions, not part of the picture's data. It can be removed by
+  editing an image. It is decorative for screen readers and does not take clicks.
+- Contrast with the question text was designed (7% opacity) but **not measured**; check it
+  against WCAG 2.2 AA in the accessibility audit.
+
+### Camera snapshots
+- One still at the agreed interval (60, 120 or 300 seconds). The server refuses more than
+  one per interval. A covered or redirected camera still produces pictures.
+- "Camera interrupted" is recorded when the browser reports the camera stopped or muted.
+- Stills are encrypted at rest and hard-deleted after 7 days (file, then row). *Deletion is
+  verified by a test that checks the files are gone from disk.* See "Backups" below.
+
+### Identity photo
+- One still of the candidate holding photo ID. A person compares it. There is no face
+  matching, and Candor cannot tell whether an ID is real.
+
+### Email approval
+- Shows that the person starting the exam can open the registered inbox at that moment.
+  It does not show who they are. Candor never asks for an email password or mailbox access.
+- Delivery status is "sent" when the mail server accepts the message and "bounced" only
+  when it refuses the address during sending. A bounce reported later by the receiving
+  server is not seen; that needs the email provider's webhook, which is not built.
+
+### Screenshot and screen-recording detection
+- **Not built, and nothing is recorded for it.** Browsers do not tell a page that a
+  screenshot was taken or that the screen is being recorded.
+- The desktop helper cannot hide the exam either. On Windows, the capture-exclusion call
+  works only on a window that belongs to the calling program
+  ([Microsoft: `SetWindowDisplayAffinity`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity)),
+  and the exam is in the browser, not in the helper.
+- The earlier update report mentioned "capture protection in the signed helper". That is
+  withdrawn: it cannot be delivered honestly.
+- What remains possible is what the app check already does: noticing a **listed** recording
+  or streaming program by its name. That is not available in exams yet (next section).
+
+## Not in this build
+
+These are saved as exam settings but cannot be used yet. An exam with either switched on
+cannot be given to candidates, and the exam page says so.
+
+- **Desktop app-check helper in exams** (including the optional Task Manager, Activity
+  Monitor and Linux system-monitor entries, which are on the published list). The helper
+  still works in interviews. Pairing it to an exam sitting is not built.
+- **Video recording as exam camera evidence.** Snapshots and "no camera evidence" work.
+
+## By browser and operating system
+
+Nothing below has been run on real hardware for the exam pages. The automated checks so far
+are: backend API tests, web unit tests, type checking, lint and a production build. The
+browser test `web/e2e/exam.spec.ts` is written but has not been run.
+
+| | Chrome / Edge (Windows, macOS, Linux) | Firefox | Safari (macOS) | Phones and tablets |
+| --- | --- | --- | --- | --- |
+| Exam page, clock, autosave | expected to work; not verified | expected; not verified | expected; not verified | not designed for; not verified |
+| Full screen | expected; not verified | expected; not verified | expected; not verified | iPhone Safari has no page full screen |
+| Screen share | expected; surface is reported | works, surface **not** reported | works, surface **not** reported | not available |
+| Copy blocking | expected; not verified | expected; not verified | expected; not verified | not verified |
+| Snapshots | expected; not verified | expected; not verified | expected; not verified | not verified |
+
+## PDF export
+
+The built-in PDF font covers Latin text only. Names in other scripts (for example Bangla)
+need a Unicode font file set in `CANDOR_PDF_FONT_PATH`; without it they print as boxes. The
+Excel export has no such limit.
+
+## Backups
+
+The deletion job removes snapshot and identity-photo files and their database rows. It
+cannot reach copies made by backups or storage snapshots. For "deleted after 7 days" to be
+true of the whole system:
+
+- keep the media directory (`CANDOR_MEDIA_DIR/evidence`) **out of** long-lived backups, or
+  give those backups a lifecycle of 7 days or less;
+- if the files live in object storage, turn object versioning off for that path or add a
+  lifecycle rule that expires old versions within 7 days;
+- database backups hold only the rows (id, time, size, the wrapped key), never the images.
+  A wrapped key without its file decrypts nothing.
+
+Hosting is not chosen yet, so none of this is configured. It is a launch condition.
+
+## Scale
+
+Candor runs as one API process with an in-memory event bus. A load run of 50 simultaneous
+candidates (20 questions each, one snapshot each) completed with no failed requests on a
+4-core virtual machine using SQLite, which is not the production database. Repeat it with
+`backend/scripts/load_exam.py` against PostgreSQL on the real host before launch.

@@ -111,12 +111,18 @@ def test_production_settings_refuse_insecure_defaults(monkeypatch):
     # Recordings need their own master key in production.
     with pytest.raises(ValidationError):
         Settings(environment="production", secret_key="x" * 40, cookie_secure=True)
-    Settings(
-        environment="production",
-        secret_key="x" * 40,
-        cookie_secure=True,
-        recording_key="A" * 43 + "=",
-    )
+    ok = {
+        "environment": "production",
+        "secret_key": "x" * 40,
+        "cookie_secure": True,
+        "recording_key": "A" * 43 + "=",
+    }
+    # The file and console email backends would leave one-time links readable on the server.
+    with pytest.raises(ValidationError):
+        Settings(**ok)
+    with pytest.raises(ValidationError):
+        Settings(**ok, email_backend="smtp")
+    Settings(**ok, email_backend="smtp", smtp_host="smtp.example.org")
 
 
 def test_allowed_origins_accepts_comma_separated_env(monkeypatch):

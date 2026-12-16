@@ -28,6 +28,8 @@ export interface NoticeCategory {
   purpose: string;
   /** Off unless HR enables it for the interview; then it is part of the agreement. */
   setup_check?: boolean;
+  /** A category of a written exam; never part of an interview's agreement. */
+  exam?: boolean;
 }
 
 export type SetupCheck = Schemas["SetupChecksIn"]["setup_checks"][number];
@@ -41,6 +43,12 @@ export type ExamSummary = Schemas["ExamSummaryOut"];
 export type ExamIn = Schemas["ExamIn"];
 export type Safeguards = Schemas["Safeguards"];
 export type Difficulty = Schemas["Difficulty"];
+export type ExamPortal = Schemas["ExamPortalOut"];
+export type ExamPaper = Schemas["PaperOut"];
+export type SittingRow = Schemas["SittingRowOut"];
+export type ExamReport = Schemas["ReportOut"];
+export type ExamEventRow = Schemas["EventOut"];
+export type CandidateImport = Schemas["CandidateImportOut"];
 export type CompanionStatus = Schemas["CompanionStatusOut"];
 
 export interface PrivacySection {
@@ -52,6 +60,10 @@ export interface NoticeBody {
   format: "consolidated";
   title: string;
   summary: string;
+  exam_title: string;
+  exam_summary: string;
+  exam_never: string[];
+  exam_limits: string[];
   categories: NoticeCategory[];
   app_check_list?: { version: string; groups: { category: string; apps: string[] }[] };
   never: string[];
@@ -108,6 +120,22 @@ export async function api<T>(
       credentials: "same-origin",
       cache: "no-store",
     });
+  } catch {
+    throw new ApiError(0, "Can't reach Candor. Check your connection and try again.");
+  }
+  if (res.status === 204) return undefined as T;
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, messageFrom(body, res.status));
+  return body as T;
+}
+
+/** Send an image (the identity photo, a snapshot) as the raw request body. */
+export async function apiBlob<T>(path: string, blob: Blob): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json", "Content-Type": blob.type || "image/jpeg" };
+  if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+  let res: Response;
+  try {
+    res = await fetch(path, { method: "POST", headers, body: blob, credentials: "same-origin", cache: "no-store" });
   } catch {
     throw new ApiError(0, "Can't reach Candor. Check your connection and try again.");
   }

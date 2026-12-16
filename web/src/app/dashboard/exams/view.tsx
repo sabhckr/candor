@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Badge, ErrorText, formatWhen, NotYetBuilt } from "@/components/ui";
+import { Badge, ErrorText, formatWhen } from "@/components/ui";
 import { api, type ExamSummary } from "@/lib/api";
 import { canManageHiring, useStaffSession } from "@/lib/staff-session";
 
@@ -34,10 +34,6 @@ export function ExamsPage() {
           New exam
         </Link>
       </div>
-      <NotYetBuilt title="Inviting candidates and running exams">
-        You can prepare exams now. Invitations, the exam page, the live board and results arrive in the
-        next milestones.
-      </NotYetBuilt>
       <ErrorText>{error}</ErrorText>
       {exams === null ? (
         <p className="text-sm text-muted">Loading…</p>
@@ -49,6 +45,7 @@ export function ExamsPage() {
             <li key={e.id} className="card p-5">
               <Link href={`/dashboard/exams/${e.id}`} className="font-display text-xl hover:underline">{e.title}</Link>
               <p className="mt-1 text-sm text-ink-2">{e.job_title}</p>
+              <Link href={`/dashboard/exams/${e.id}/board`} className="mt-2 inline-block text-sm text-accent hover:underline">Candidates and live board →</Link>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 <Badge>{e.question_count} questions</Badge>
                 <Badge>{e.duration_minutes} min</Badge>

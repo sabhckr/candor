@@ -25,6 +25,7 @@ from app.core.db import Base, utcnow
 from app.models.enums import (
     AccommodationKind,
     ActorType,
+    AssessmentKind,
     ConsentAction,
     DataRequestKind,
     EndReason,
@@ -141,6 +142,8 @@ class Candidate(Base):
     created_at: Mapped[datetime] = _created()
     # Set when personal data has been erased following a deletion request.
     erased_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # The position the candidate applied for, as given on import (free text).
+    applied_position: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
 
 class Interview(Base):
@@ -161,7 +164,17 @@ class Interview(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = _created()
     # Optional setup checks the hiring team enabled (notice keys, e.g. "screen_share").
+    # For an exam sitting: the exam categories of the agreement that its safeguards need.
     setup_checks: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # This table holds every assessment of a candidate: interviews and exam sittings. An
+    # exam sitting reuses the invitation, agreement, device check, accommodation and
+    # privacy-centre code unchanged; its own state lives in `exam_sessions`.
+    kind: Mapped[AssessmentKind] = mapped_column(
+        enum_column(AssessmentKind), default=AssessmentKind.INTERVIEW, server_default="interview"
+    )
+    exam_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("exams.id"), nullable=True, index=True
+    )
 
     org: Mapped[Organization] = relationship()
     job: Mapped[Job] = relationship()
@@ -477,10 +490,27 @@ class AuditEvent(Base):
 
 
 # Written exams (Phase 8). Imported here so Alembic and `Base.metadata` see the tables.
-from app.models.exams import Exam, ExamQuestion, Question, QuestionVersion  # noqa: E402
+from app.models.exams import (  # noqa: E402
+    ApprovalToken,
+    EmailMessage,
+    EvidenceItem,
+    Exam,
+    ExamAnswer,
+    ExamException,
+    ExamQuestion,
+    ExamResult,
+    ExamReview,
+    ExamSession,
+    JobRecord,
+    Question,
+    QuestionVersion,
+    RetentionLog,
+    SessionEvent,
+)
 
 __all__ = [
     "AccommodationRequest",
+    "ApprovalToken",
     "AuditEvent",
     "Candidate",
     "CandidateSession",
@@ -488,12 +518,20 @@ __all__ = [
     "ConsentRecord",
     "DataRequest",
     "DeviceCheck",
+    "EmailMessage",
+    "EvidenceItem",
     "Exam",
+    "ExamAnswer",
+    "ExamException",
     "ExamQuestion",
+    "ExamResult",
+    "ExamReview",
+    "ExamSession",
     "Interview",
     "InterviewInterviewer",
     "Invitation",
     "Job",
+    "JobRecord",
     "LiveSession",
     "MonitoringNotice",
     "Observation",
@@ -502,6 +540,8 @@ __all__ = [
     "Question",
     "QuestionVersion",
     "Recording",
+    "RetentionLog",
+    "SessionEvent",
     "SignalSample",
     "StaffSession",
     "TranscriptSegment",
