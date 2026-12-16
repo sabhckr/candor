@@ -125,3 +125,25 @@ or a recorded manual check; anything else is marked.
 - ⬜ Load test of signalling and ingest; observability (OpenTelemetry traces, metrics)
 - ⬜ Verified production deployment (the docker-compose file has not been run yet; Docker
   was not available on the development machine)
+
+## Phase 8: written exams and safeguards (in progress)
+
+Plan and decisions: [phase-8-plan.md](phase-8-plan.md). Ten milestones, one PR each.
+
+- ✅ **1. Question bank and exam settings.** Questions with immutable versions (editing adds
+  a version, archive instead of delete), free topic tags, difficulty and marks; CSV import
+  with a preview and per-row errors, imported only when every row is valid; exams linked to
+  a role with time limit, window, pass mark (a label, never a decision), marking rules,
+  fixed-list or draw-per-topic selection, shuffling and per-exam safeguard switches; HR and
+  admins only, organisation-scoped, audited. Backend and unit tests pass on SQLite; the
+  PostgreSQL run, `next build` and the pages in a browser have **not** been checked yet
+  (see the milestone report).
+- 🔜 2. Candidates and invitations (CSV import, job runner, email delivery)
+- 🔜 3. Session state machine, consent, email approval, identity, HR exceptions
+- 🔜 4. Exam page: server clock, autosave, submit, expiry
+- 🔜 5. Screen sharing in exams, copy blocking, watermark
+- 🔜 6. Activity record, heartbeat, recovery
+- 🔜 7. Camera evidence (snapshots / video / none), 7-day deletion, helper changes
+- 🔜 8. Live board for examiners
+- 🔜 9. Marking and reports (shared with Phase 6)
+- 🔜 10. Cross-browser tests, load test, security / privacy / limitations documents

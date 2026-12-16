@@ -110,6 +110,23 @@ class RecordingStatus(StrEnum):
     DELETED = "deleted"
 
 
+class Difficulty(StrEnum):
+    EASY = "easy"
+    MEDIUM = "medium"
+    HARD = "hard"
+
+
+class QuestionSelection(StrEnum):
+    FIXED = "fixed"  # the same pinned questions for every candidate
+    PER_TOPIC = "per_topic"  # N questions drawn per topic for each session
+
+
+class CameraEvidence(StrEnum):
+    SNAPSHOTS = "snapshots"  # a still at a set interval, deleted after the snapshot period
+    VIDEO = "video"  # the existing encrypted recording
+    NONE = "none"
+
+
 def enum_column(enum_cls: type[StrEnum]) -> SAEnum:
     return SAEnum(
         enum_cls,

@@ -32,6 +32,15 @@ export interface NoticeCategory {
 
 export type SetupCheck = Schemas["SetupChecksIn"]["setup_checks"][number];
 export type Companions = Schemas["CompanionsOut"];
+export type Question = Schemas["QuestionOut"];
+export type QuestionIn = Schemas["QuestionIn"];
+export type TopicCount = Schemas["TopicOut"];
+export type QuestionImport = Schemas["QuestionImportOut"];
+export type Exam = Schemas["ExamOut"];
+export type ExamSummary = Schemas["ExamSummaryOut"];
+export type ExamIn = Schemas["ExamIn"];
+export type Safeguards = Schemas["Safeguards"];
+export type Difficulty = Schemas["Difficulty"];
 export type CompanionStatus = Schemas["CompanionStatusOut"];
 
 export interface PrivacySection {

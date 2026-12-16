@@ -21,6 +21,7 @@ alternative arrangement, not a penalty.
 | Decline → alternative arrangement, accommodation requests, HR replies | working, tested |
 | Candidate privacy centre (agreement status, withdraw, data requests, history) | working, tested |
 | Hash-chained audit log + append-only DB triggers | working, tested |
+| Question bank (versions, CSV import) and exam settings (Phase 8, milestone 1) | API tested; pages not yet checked in a browser; exams cannot be taken yet |
 | Live interview room: P2P video, explicit Join, monitoring indicator, withdraw mid-interview | working; e2e with synthetic devices |
 | On-device face, approximate gaze, head pose, posture, hands, audio measurements | working; pipeline e2e-tested, accuracy not yet measured on real faces |
 | Eye measurement (eyelids, blinks, iris / pupil-centre, gaze angles, optional calibration) | working; unit-tested; real-face accuracy not yet measured; pupil size deliberately not measured |

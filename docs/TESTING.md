@@ -22,6 +22,7 @@ database must be dedicated to tests.
 | `tests/test_setup_checks.py` | setup checks off by default, ordering, agreement scopes and re-agreement, locked while the room is open, full-screen and screen events with scope checks, app-check pairing/reports/expiry/unpairing, phone events and throttling, a closed phone page reported once and reopened, watchdog lost/reconnect, 410 after end or withdrawal, guardrail over every setup-check text |
 | `tests/test_app_check_helper.py` | the real helper script: name normalising, `ps`/`tasklist`/`/proc` parsing, list matching, https rule, a full run against the API until the room ends, Ctrl+C sends a final report, `--preview` sends nothing, the downloadable copy matches the source |
 | `tests/test_live_rules.py` | rule thresholds and wording, needs-verification patterns, guardrail on rule and AI text, AI input is numbers + transcript only |
+| `tests/test_exams.py` | question bank: one correct option, validation, versions kept on edit, archive never deletes, immutable versions (PostgreSQL trigger); CSV import preview, per-row errors, all-or-nothing confirm, size and row limits; exams: 30-question build, totals, pinned versions, per-topic selection, safeguard validation, archive; HR-only access, CSRF, organisation isolation |
 
 ## Frontend
 
@@ -46,7 +47,7 @@ a tracker that measures the eyes separately from the head passes A–D; eye angl
 the eye angle fails A, B and C and gets no gain; a direction invented during blinks fails D;
 no data gives no verdict. The live-room e2e runs the whole check on the synthetic camera
 (no face) and expects "not enough data" for every test, never a pass or fail.
-`tests/unit/setup.test.ts` covers full-screen/tab/focus tallies, screen, app and phone state at a time (live and replay); `tests/unit/qr.test.ts` checks the in-house QR encoder (size by version, finder patterns, determinism, the version-10 limit, the SVG path); its output was also decoded with macOS CoreImage during development. `tests/unit/scheduler.test.ts` covers the frame scheduler's priorities and
+`tests/unit/exams.test.ts` covers exam totals (fixed and per-topic), topics with too few questions, and that a draft sends switched-off settings as off. `tests/unit/setup.test.ts` covers full-screen/tab/focus tallies, screen, app and phone state at a time (live and replay); `tests/unit/qr.test.ts` checks the in-house QR encoder (size by version, finder patterns, determinism, the version-10 limit, the SVG path); its output was also decoded with macOS CoreImage during development. `tests/unit/scheduler.test.ts` covers the frame scheduler's priorities and
 minimum rates.
 
 API types are generated from the backend's OpenAPI (`npm run gen:api`), so contract

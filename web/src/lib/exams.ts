@@ -1,0 +1,143 @@
+/** Exam authoring helpers shared by the exam form and its tests. No network, no DOM. */
+
+import type { ExamIn, Question, Safeguards } from "./api";
+
+export const DEFAULT_SAFEGUARDS: Safeguards = {
+  fullscreen: true,
+  screen_share: false,
+  copy_block: true,
+  watermark: true,
+  helper: false,
+  helper_apps: [],
+  camera_evidence: "none",
+  snapshot_interval_s: 120,
+  identity: false,
+  email_approval: true,
+};
+
+type Switch = Exclude<
+  keyof Safeguards,
+  "helper_apps" | "camera_evidence" | "snapshot_interval_s"
+>;
+
+/** The on/off safeguards, in the order the candidate's agreement lists them. The help text
+ * states what each one cannot do, because the candidate uses their own computer. */
+export const SAFEGUARD_SWITCHES: { key: Switch; label: string; help: string }[] = [
+  {
+    key: "email_approval",
+    label: "Email approval",
+    help: "The candidate confirms from a one-time link sent to their registered email before the exam unlocks. Candor never asks for an email password.",
+  },
+  {
+    key: "identity",
+    label: "Identity photo",
+    help: "One photo of the candidate holding photo ID, compared by a person. There is no automatic face matching.",
+  },
+  {
+    key: "fullscreen",
+    label: "Full screen required",
+    help: "Leaving full screen, a hidden tab and lost focus are recorded with how long each lasted. It does not lock the computer.",
+  },
+  {
+    key: "screen_share",
+    label: "Share whole screen",
+    help: "Through the browser's own permission window. Live only, never recorded. The exam pauses if sharing stops.",
+  },
+  {
+    key: "copy_block",
+    label: "Block copy, paste and right-click",
+    help: "Inside the exam page only, with each attempt counted. The computer's own clipboard and screenshots cannot be controlled.",
+  },
+  {
+    key: "watermark",
+    label: "Watermark questions",
+    help: "The candidate's name and a session code, faintly over each question, so a photo or screenshot can be traced.",
+  },
+  {
+    key: "helper",
+    label: "Desktop app-check helper",
+    help: "Optional program the candidate runs. It reports only apps on the published list, never other programs or files.",
+  },
+];
+
+export const CAMERA_EVIDENCE: { key: Safeguards["camera_evidence"]; label: string; help: string }[] = [
+  { key: "none", label: "No camera evidence", help: "Only the activity record: answers, timing, page exits." },
+  { key: "snapshots", label: "Snapshots", help: "A still photo at a set interval, deleted automatically after 7 days. Shows moments, not what happened between them." },
+  { key: "video", label: "Video recording", help: "Candor's encrypted recording of the camera for the whole exam." },
+];
+
+export const SNAPSHOT_INTERVALS: Safeguards["snapshot_interval_s"][] = [60, 120, 300];
+
+/** Total marks of a fixed question list, or of N questions at a uniform mark. */
+export function fixedTotal(questions: Pick<Question, "marks">[], marksPerQuestion: number | null): number {
+  if (marksPerQuestion !== null) return questions.length * marksPerQuestion;
+  return questions.reduce((sum, q) => sum + q.marks, 0);
+}
+
+/** Total for per-topic selection: known only with a uniform mark, or when every question
+ * in each chosen topic is worth the same. Otherwise two candidates can differ: null. */
+export function perTopicTotal(
+  bank: Pick<Question, "topic" | "marks">[],
+  perTopic: Record<string, number>,
+  marksPerQuestion: number | null,
+): number | null {
+  const count = Object.values(perTopic).reduce((a, b) => a + b, 0);
+  if (marksPerQuestion !== null) return count * marksPerQuestion;
+  let total = 0;
+  for (const [topic, wanted] of Object.entries(perTopic)) {
+    const marks = new Set(bank.filter((q) => q.topic === topic).map((q) => q.marks));
+    if (marks.size !== 1) return null;
+    total += wanted * [...marks][0];
+  }
+  return total;
+}
+
+/** Topics where the exam asks for more questions than the bank holds. */
+export function shortTopics(bank: Pick<Question, "topic">[], perTopic: Record<string, number>): string[] {
+  return Object.entries(perTopic)
+    .filter(([topic, wanted]) => bank.filter((q) => q.topic === topic).length < wanted)
+    .map(([topic]) => topic);
+}
+
+export interface ExamDraft {
+  title: string;
+  job_id: string;
+  duration_minutes: number;
+  opens_at: string; // <input type="datetime-local"> value, or ""
+  closes_at: string;
+  pass_mark_percent: number;
+  uniform_marks: boolean;
+  marks_per_question: number;
+  minus_marks: boolean;
+  negative_marks: number;
+  selection: "fixed" | "per_topic";
+  question_ids: string[];
+  per_topic: Record<string, number>;
+  shuffle_questions: boolean;
+  shuffle_options: boolean;
+  safeguards: Safeguards;
+}
+
+const iso = (local: string) => (local ? new Date(local).toISOString() : null);
+
+/** The request body for a draft: switched-off parts are sent as off, not as stale values. */
+export function toExamIn(d: ExamDraft): ExamIn {
+  const fixed = d.selection === "fixed";
+  const perTopic = Object.fromEntries(Object.entries(d.per_topic).filter(([, n]) => n > 0));
+  return {
+    title: d.title,
+    job_id: d.job_id,
+    duration_minutes: d.duration_minutes,
+    opens_at: iso(d.opens_at),
+    closes_at: iso(d.closes_at),
+    pass_mark_percent: d.pass_mark_percent,
+    marks_per_question: d.uniform_marks ? d.marks_per_question : null,
+    negative_marks: d.minus_marks ? d.negative_marks : 0,
+    selection: d.selection,
+    question_ids: fixed ? d.question_ids : [],
+    per_topic: fixed ? {} : perTopic,
+    shuffle_questions: d.shuffle_questions,
+    shuffle_options: d.shuffle_options,
+    safeguards: { ...d.safeguards, helper_apps: d.safeguards.helper ? d.safeguards.helper_apps : [] },
+  };
+}

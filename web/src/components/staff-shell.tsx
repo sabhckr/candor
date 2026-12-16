@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { cx, Logo } from "@/components/ui";
 import { api, setCsrf } from "@/lib/api";
-import { StaffSessionProvider, useStaffSession } from "@/lib/staff-session";
+import { canManageHiring, StaffSessionProvider, useStaffSession } from "@/lib/staff-session";
 
 const ROLE_LABEL = { org_admin: "Admin", hr_manager: "HR", interviewer: "Interviewer" } as const;
 
@@ -15,6 +15,13 @@ function Shell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const nav = [
     { href: "/dashboard", label: "Interviews", match: (p: string) => p === "/dashboard" || p.startsWith("/dashboard/interviews") || p.startsWith("/dashboard/live") },
+    // The question bank holds correct answers, so only HR and admins get these two.
+    ...(canManageHiring(s)
+      ? [
+          { href: "/dashboard/exams", label: "Exams", match: (p: string) => p.startsWith("/dashboard/exams") },
+          { href: "/dashboard/questions", label: "Question bank", match: (p: string) => p.startsWith("/dashboard/questions") },
+        ]
+      : []),
     { href: "/dashboard/jobs", label: "Roles & rubrics", match: (p: string) => p.startsWith("/dashboard/jobs") },
     { href: "/dashboard/settings/categories", label: "Observation categories", match: (p: string) => p.startsWith("/dashboard/settings") },
   ];

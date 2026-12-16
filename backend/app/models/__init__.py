@@ -476,6 +476,9 @@ class AuditEvent(Base):
     hash: Mapped[str] = mapped_column(String(64))
 
 
+# Written exams (Phase 8). Imported here so Alembic and `Base.metadata` see the tables.
+from app.models.exams import Exam, ExamQuestion, Question, QuestionVersion  # noqa: E402
+
 __all__ = [
     "AccommodationRequest",
     "AuditEvent",
@@ -485,6 +488,8 @@ __all__ = [
     "ConsentRecord",
     "DataRequest",
     "DeviceCheck",
+    "Exam",
+    "ExamQuestion",
     "Interview",
     "InterviewInterviewer",
     "Invitation",
@@ -494,6 +499,8 @@ __all__ = [
     "Observation",
     "ObservationCategory",
     "Organization",
+    "Question",
+    "QuestionVersion",
     "Recording",
     "SignalSample",
     "StaffSession",

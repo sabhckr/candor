@@ -163,6 +163,19 @@ any pre-start state ──cancel──▶ cancelled (revokes links, ends candida
 | `observations` | the feed | `provenance ∈ {detected, ai_description, needs_verification, human}`, `title`, `detail`, `confidence`, `evidence` JSON, `source` (rule id, model or user), review status |
 | `recordings` | encrypted session recordings | `status`, `offset_ms` on the session clock, `duration_ms`, wrapped per-recording data key |
 
+### Implemented (migration `47d68ccd4d2d`, question bank and exams)
+
+| Table | Notes |
+| --- | --- |
+| `questions` | per organisation; topic tag, difficulty and current version number; archived, never deleted |
+| `question_versions` | immutable content (stem, 2 to 6 options, one correct index, marks); append-only trigger on PostgreSQL |
+| `exams` | linked to a job; time limit, window, pass mark, marking rules, selection (fixed / per topic), shuffle flags, `safeguards` JSON validated by `schemas.exams.Safeguards` |
+| `exam_questions` | question versions pinned to a fixed-list exam, in order |
+
+Routes are in `api/routes/exams.py` (`/api/questions…`, `/api/exams…`), HR and admin only.
+Correct answers appear only in these staff schemas. See [phase-8-plan.md](phase-8-plan.md)
+for the tables the later milestones add.
+
 ### Planned
 
 | Table | Phase | Notes |
