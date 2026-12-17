@@ -54,11 +54,17 @@ rejects a candidate automatically.
 - **Firefox and Safari** do not reliably report the surface
   ([MDN: `MediaTrackSettings.displaySurface`, limited availability](https://developer.mozilla.org/en-US/docs/Web/API/MediaTrackSettings/displaySurface)).
   There Candor records the surface as "unknown" and accepts the share: it cannot confirm
-  that the whole screen was shared. If whole-screen sharing must be certain, ask candidates
-  to use Chrome or Edge.
+  that the whole screen was shared. **Decided 17 Dec 2026 (DECISIONS.md, D2): exams that
+  use screen sharing require Chrome or Edge.** The device check does not enforce this yet;
+  until it does, Firefox and Safari are still accepted with the surface "unknown".
 - What the browser reports is taken on trust. A modified browser could report anything.
 - Sharing is live only and never recorded. The picture leaves the candidate's computer only
-  while an examiner has pressed **Watch screen** for that candidate. When nobody is
+  while an examiner has pressed **Watch screen** for that candidate. Each watch is written
+  to the audit log when it starts and when it stops (who, which candidate, when). A watch
+  is refused, and nothing is logged, when the exam is not running or the candidate is not
+  sharing at that moment. If the start cannot be logged the watch does not happen. The
+  candidate's page shows "An examiner is watching your screen" for as long as anyone is.
+  *The audit trail is verified by API tests; the notice has not been seen in a browser.* When nobody is
   watching, nothing is sent; the share still has to stay on, which is what lets Candor
   notice it stopping.
 - Watching uses a direct WebRTC connection. On networks that block direct connections it

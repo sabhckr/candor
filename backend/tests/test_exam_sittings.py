@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnect
 
-from app.core.db import utcnow
+from app.core.db import as_utc, utcnow
 from app.models import (
     ApprovalToken,
     AuditEvent,
@@ -609,7 +609,8 @@ def test_server_keeps_the_clock_and_the_paper_has_no_correct_answers(app_client,
     before = utcnow()
     paper = s.start()
     es = sitting(db)
-    assert before <= es.started_at.replace(tzinfo=before.tzinfo) <= utcnow()
+    # PostgreSQL returns times in the session's zone, SQLite without one: compare instants.
+    assert before <= as_utc(es.started_at) <= utcnow()
     assert es.deadline_at - es.started_at == timedelta(minutes=30)
     assert 29 * 60_000 < paper["clock"]["remaining_ms"] <= 30 * 60_000
     raw = s.get("/api/candidate/exam/paper").text + s.get("/api/candidate/exam").text
@@ -1435,3 +1436,343 @@ def test_spreadsheet_cells_cannot_be_run_as_formulas():
 
     assert _safe("=HYPERLINK(1)") == "'=HYPERLINK(1)" and _safe("@x") == "'@x"
     assert _safe("Sam") == "Sam" and _safe(3) == 3
+
+
+# ------------------------------------------------------------------ plan steps 2 to 4
+
+
+def test_starting_twice_gives_one_paper_and_one_start_time(app_client, hr, db):
+    from fastapi import HTTPException
+
+    from app.core.db import get_db
+    from app.models import Interview
+
+    s, _exam, _row = ready(hr, app_client.app)
+    db.expire_all()
+    other = next(get_db())
+    try:
+        # Two requests arriving together: each has read the sitting as "ready" before
+        # either has written anything.
+        first = db.scalar(select(ExamSession))
+        second = other.scalar(select(ExamSession))
+        assert first.state == second.state == ExamState.READY
+        exam_runtime.start(db, first, db.get(Interview, first.interview_id))
+        db.commit()
+        paper, started = list(first.served), first.started_at
+        with pytest.raises(HTTPException) as refused:
+            exam_runtime.start(other, second, other.get(Interview, second.interview_id))
+        assert refused.value.status_code == 409
+        other.rollback()
+    finally:
+        other.close()
+    es = sitting(db)
+    assert es.served == paper and es.started_at == started and es.state == ExamState.ACTIVE
+    # What the candidate's page shows is the stored paper, so answers match their questions.
+    assert len(s.get("/api/candidate/exam/paper").json()["questions"]) == len(paper)
+    changes = db.scalars(select(AuditEvent).where(AuditEvent.action == "exam.state_changed"))
+    assert [e.details["to"] for e in changes].count("active") == 1
+    assert s.post("/api/candidate/exam/start").status_code == 409
+
+
+def test_a_submit_racing_the_deadline_ends_and_marks_the_sitting_once(app_client, hr, db):
+    from app.core.db import get_db
+    from app.models import ExamResult
+
+    s, _exam, _row = ready(hr, app_client.app)
+    paper = s.start()
+    s.answer(0, right(paper, 0))
+    db.expire_all()
+    other = next(get_db())
+    try:
+        first = db.scalar(select(ExamSession))
+        second = other.scalar(select(ExamSession))
+        assert first.state == second.state == ExamState.ACTIVE
+        exam_runtime.finish(db, first, ExamState.SUBMITTED)
+        db.commit()
+        exam_runtime.finish(other, second, ExamState.EXPIRED)  # the sweep, a moment later
+        other.commit()
+    finally:
+        other.close()
+    es = sitting(db)
+    assert es.state == ExamState.COMPLETED and es.submitted_at is not None
+    assert len(db.scalars(select(ExamResult)).all()) == 1
+    received = db.scalars(
+        select(EmailMessage).where(EmailMessage.template == "exam_received")
+    ).all()
+    assert len(received) == 1
+    ends = [
+        e.details["to"]
+        for e in db.scalars(
+            select(AuditEvent)
+            .where(AuditEvent.action == "exam.state_changed")
+            .order_by(AuditEvent.seq)
+        )
+    ][-2:]
+    assert ends == ["submitted", "completed"]
+
+
+def test_hr_notes_on_a_sitting_pass_the_wording_guardrail(app_client, hr, db):
+    from app.models import ExamReview
+
+    _exam, row = finished(hr, app_client.app, db, safeguards={"identity": True})
+    sid = row["session_id"]
+    judged = put(
+        hr,
+        f"/api/exam-sittings/{sid}/review",
+        {"notes": "He was cheating and dishonest, clearly nervous", "decision": "not_advance"},
+    )
+    assert judged.status_code == 422
+    for word in ("cheating", "dishonest", "nervous"):
+        assert word in judged.json()["detail"]
+    # Nothing of a refused note is saved, including the decision sent with it.
+    assert db.scalar(select(ExamReview)) is None
+    neutral = put(
+        hr,
+        f"/api/exam-sittings/{sid}/review",
+        {"notes": "Left the exam page twice for about 40 s. Ask about it in the interview."},
+    )
+    assert neutral.status_code == 200 and neutral.json()["notes"].startswith("Left the exam page")
+    bad_id = hr.post(
+        f"/api/exam-sittings/{sid}/identity-review",
+        {"result": "unclear", "note": "Looks suspicious and evasive"},
+    )
+    assert bad_id.status_code == 422 and "suspicious" in bad_id.json()["detail"]
+    db.expire_all()
+    assert db.scalar(select(ExamReview)).identity_result is None
+    ok_id = hr.post(
+        f"/api/exam-sittings/{sid}/identity-review",
+        {"result": "unclear", "note": "The photo is blurred; the name on the ID cannot be read"},
+    )
+    assert ok_id.status_code == 200 and ok_id.json()["row"]["identity_result"] == "unclear"
+
+
+def rtc(board: Any, interview_id: str, kind: str) -> None:
+    board.send_json({"type": "rtc", "interview_id": interview_id, "data": {"kind": kind}})
+
+
+def _watch_events(db: Any) -> list[tuple[str, dict[str, Any], str | None]]:
+    db.expire_all()
+    return [
+        (e.action.removeprefix("exam.screen_watch_"), e.details, e.actor_id)
+        for e in db.scalars(
+            select(AuditEvent)
+            .where(AuditEvent.action.like("exam.screen_watch_%"))
+            .order_by(AuditEvent.seq)
+        )
+    ]
+
+
+def test_every_screen_watch_is_audited_and_announced_to_the_candidate(app_client, hr, db):
+    s, exam, row = ready(hr, app_client.app, safeguards={"screen_share": True})
+    s.start()
+    es = sitting(db)
+    board_url = f"/api/ws/exam-board/{exam['id']}"
+    with s.c.websocket_connect("/api/ws/exam", headers={"origin": ORIGIN}) as cand:
+        cand.send_json({"csrf": s.csrf})
+        assert cand.receive_json()["type"] == "clock"
+        with app_client.websocket_connect(board_url, headers={"origin": ORIGIN}) as board:
+            board.send_json({"csrf": hr.csrf})
+            peer = board.receive_json()["peer"]
+            # Signalling without a watch is dropped: nothing reaches the candidate unaudited.
+            board.send_json(
+                {"type": "rtc", "interview_id": row["interview_id"], "data": {"kind": "ice"}}
+            )
+            board.send_json(
+                {"type": "rtc", "interview_id": row["interview_id"], "data": {"kind": "watch"}}
+            )
+            msg = cand.receive_json()
+            assert msg["type"] == "rtc" and msg["data"] == {"kind": "watch"} and msg["from"] == peer
+            started = _watch_events(db)
+            assert [k for k, _d, _a in started] == ["started"]
+            assert started[0][1] == {"candidate_id": str(row["candidate_id"])}
+            assert started[0][2] == hr.user["id"]
+            # Asking again while already watching is not a second watch.
+            board.send_json(
+                {"type": "rtc", "interview_id": row["interview_id"], "data": {"kind": "watch"}}
+            )
+            assert cand.receive_json()["data"] == {"kind": "watch"}
+            board.send_json(
+                {"type": "rtc", "interview_id": row["interview_id"], "data": {"kind": "stop"}}
+            )
+            assert cand.receive_json()["data"] == {"kind": "stop"}
+            events = _watch_events(db)
+            assert [k for k, _d, _a in events] == ["started", "stopped"]
+            assert events[1][1]["how"] == "examiner stopped"
+            # A second watch, ended by the examiner's browser closing.
+            board.send_json(
+                {"type": "rtc", "interview_id": row["interview_id"], "data": {"kind": "watch"}}
+            )
+            assert cand.receive_json()["data"] == {"kind": "watch"}
+        assert cand.receive_json()["data"] == {"kind": "stop"}
+    events = _watch_events(db)
+    assert [k for k, _d, _a in events] == ["started", "stopped", "started", "stopped"]
+    assert events[3][1]["how"] == "examiner disconnected"
+    assert all(a == hr.user["id"] for _k, _d, a in events)
+    targets = {
+        e.target_id
+        for e in db.scalars(select(AuditEvent).where(AuditEvent.action.like("exam.screen_watch_%")))
+    }
+    assert targets == {str(es.id)}
+    ok, _ = audit.verify_chain(db, es.org_id)
+    assert ok
+
+
+def test_a_watch_request_for_another_exams_candidate_is_ignored(app_client, hr, db):
+    s, exam, row = ready(hr, app_client.app, safeguards={"screen_share": True})
+    s.start()
+    other_exam = make_exam(hr, n=1)
+    with app_client.websocket_connect(
+        f"/api/ws/exam-board/{other_exam['id']}", headers={"origin": ORIGIN}
+    ) as board:
+        board.send_json({"csrf": hr.csrf})
+        board.receive_json()
+        board.send_json(
+            {"type": "rtc", "interview_id": row["interview_id"], "data": {"kind": "watch"}}
+        )
+        board.send_json(
+            {"type": "rtc", "interview_id": str(uuid.uuid4()), "data": {"kind": "watch"}}
+        )
+    assert _watch_events(db) == []
+    assert exam["id"] != other_exam["id"]
+
+
+def board_reply(board: Any) -> dict[str, Any]:
+    """The next message on the board socket that is not a pushed row."""
+    for _ in range(10):
+        msg = board.receive_json()
+        if msg["type"] != "row":
+            return dict(msg)
+    raise AssertionError("no reply on the board socket")
+
+
+def test_a_watch_is_refused_and_not_logged_when_no_screen_is_being_shared(app_client, hr, db):
+    # Paused: the candidate stopped sharing, so there is nothing to watch.
+    s, exam, row = ready(hr, app_client.app, safeguards={"screen_share": True})
+    s.start()
+    s.post("/api/candidate/exam/screen/stopped")
+    with app_client.websocket_connect(
+        f"/api/ws/exam-board/{exam['id']}", headers={"origin": ORIGIN}
+    ) as board:
+        board.send_json({"csrf": hr.csrf})
+        board.receive_json()
+        rtc(board, row["interview_id"], "watch")
+        assert board_reply(board) == {"type": "watch_refused", "interview_id": row["interview_id"]}
+        # A stop without a watch writes nothing either.
+        rtc(board, row["interview_id"], "stop")
+    assert _watch_events(db) == []
+
+
+def test_an_exam_without_screen_sharing_cannot_be_watched(app_client, hr, db):
+    s, exam, row = ready(hr, app_client.app)
+    s.start()
+    with s.c.websocket_connect("/api/ws/exam", headers={"origin": ORIGIN}) as cand:
+        cand.send_json({"csrf": s.csrf})
+        assert cand.receive_json()["type"] == "clock"
+        with app_client.websocket_connect(
+            f"/api/ws/exam-board/{exam['id']}", headers={"origin": ORIGIN}
+        ) as board:
+            board.send_json({"csrf": hr.csrf})
+            board.receive_json()
+            rtc(board, row["interview_id"], "watch")
+            assert board_reply(board)["type"] == "watch_refused"
+        # Nothing reached the candidate's page: the next thing it hears is its own heartbeat.
+        cand.send_json({"type": "hb"})
+        assert cand.receive_json()["type"] == "clock"
+    assert _watch_events(db) == []
+
+
+def test_a_watch_whose_start_cannot_be_logged_does_not_happen(app_client, hr, db, monkeypatch):
+    s, exam, row = ready(hr, app_client.app, safeguards={"screen_share": True})
+    s.start()
+    real = audit.record
+
+    def failing(db_: Any, **kw: Any) -> Any:
+        if kw.get("action") == "exam.screen_watch_started":
+            raise RuntimeError("audit log unavailable")
+        return real(db_, **kw)
+
+    monkeypatch.setattr(audit, "record", failing)
+    with s.c.websocket_connect("/api/ws/exam", headers={"origin": ORIGIN}) as cand:
+        cand.send_json({"csrf": s.csrf})
+        assert cand.receive_json()["type"] == "clock"
+        with app_client.websocket_connect(
+            f"/api/ws/exam-board/{exam['id']}", headers={"origin": ORIGIN}
+        ) as board:
+            board.send_json({"csrf": hr.csrf})
+            board.receive_json()
+            rtc(board, row["interview_id"], "watch")
+            assert board_reply(board)["type"] == "watch_refused"
+            rtc(board, row["interview_id"], "stop")
+        cand.send_json({"type": "hb"})
+        assert cand.receive_json()["type"] == "clock"
+    # No start was saved, so there is no "stopped" entry without one, and nothing was sent.
+    assert _watch_events(db) == []
+
+
+def test_an_older_note_does_not_block_the_decision_but_is_checked_when_edited(app_client, hr, db):
+    from app.models import ExamReview
+
+    _exam, row = finished(hr, app_client.app, db, safeguards={"identity": True})
+    sid = row["session_id"]
+    # A note saved before the wording rule applied to exam notes.
+    old = "Seemed nervous on the phone beforehand"
+    db.add(ExamReview(session_id=uuid.UUID(sid), notes=old, identity_note=old))
+    db.commit()
+    url = f"/api/exam-sittings/{sid}/review"
+    kept = put(hr, url, {"notes": old, "decision": "advance"})
+    assert kept.status_code == 200 and kept.json()["decision"] == "advance"
+    assert kept.json()["notes"] == old
+    same_id = hr.post(
+        f"/api/exam-sittings/{sid}/identity-review", {"result": "matches", "note": old}
+    )
+    assert same_id.status_code == 200
+    # Editing the note brings it under the rule.
+    edited = put(hr, url, {"notes": old + " and evasive", "decision": "hold"})
+    assert edited.status_code == 422
+    db.expire_all()
+    assert db.scalar(select(ExamReview)).decision == "advance"
+    cleaned = put(hr, url, {"notes": "Spoke quietly on the phone beforehand", "decision": "hold"})
+    assert cleaned.status_code == 200 and cleaned.json()["decision"] == "hold"
+
+
+def test_watch_audit_writes_never_run_on_the_servers_event_loop(app_client, hr, db, monkeypatch):
+    """The audit write waits for a lock other activity in the organisation also takes. On
+    the event loop that wait would stall every live interview and exam on the server."""
+    import asyncio
+
+    s, exam, row = ready(hr, app_client.app, safeguards={"screen_share": True})
+    s.start()
+    real = audit.record
+    on_loop: dict[str, bool] = {}
+
+    def spying(db_: Any, **kw: Any) -> Any:
+        if str(kw.get("action", "")).startswith("exam.screen_watch_"):
+            try:
+                asyncio.get_running_loop()
+                running = True
+            except RuntimeError:
+                running = False
+            on_loop[f"{kw['action']} {kw.get('details', {}).get('how', '')}".strip()] = running
+        return real(db_, **kw)
+
+    monkeypatch.setattr(audit, "record", spying)
+    with s.c.websocket_connect("/api/ws/exam", headers={"origin": ORIGIN}) as cand:
+        cand.send_json({"csrf": s.csrf})
+        cand.receive_json()
+        with app_client.websocket_connect(
+            f"/api/ws/exam-board/{exam['id']}", headers={"origin": ORIGIN}
+        ) as board:
+            board.send_json({"csrf": hr.csrf})
+            board.receive_json()
+            rtc(board, row["interview_id"], "watch")
+            assert cand.receive_json()["data"] == {"kind": "watch"}
+            rtc(board, row["interview_id"], "stop")
+            assert cand.receive_json()["data"] == {"kind": "stop"}
+            rtc(board, row["interview_id"], "watch")
+            assert cand.receive_json()["data"] == {"kind": "watch"}
+        assert cand.receive_json()["data"] == {"kind": "stop"}
+    assert on_loop == {
+        "exam.screen_watch_started": False,
+        "exam.screen_watch_stopped examiner stopped": False,
+        "exam.screen_watch_stopped examiner disconnected": False,
+    }
