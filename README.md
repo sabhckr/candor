@@ -110,3 +110,10 @@ Details, including the PostgreSQL run and what each suite covers, are in
 
 * [Ishak Hasan Sabbir](https://github.com/sabhckr)
 * [Asiful Mowla](https://github.com/Thunder5316R)
+* [John Henry](https://github.com/John-Henry77161)
+
+## License
+
+Copyright (c) 2026 Ishak Hasan Sabbir. All rights reserved. Candor is proprietary, not open
+source: you may view this repository, but copying, republishing, modifying or running it
+anywhere else needs written permission. See [LICENSE](LICENSE).
