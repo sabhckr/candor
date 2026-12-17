@@ -71,6 +71,9 @@ export function ExamRoom({
     () => Boolean(g.fullscreen) && typeof document !== "undefined" && document.fullscreenElement === null,
   );
   const [blockedNotice, setBlockedNotice] = useState(false);
+  // How many examiners are watching the shared screen right now. Shown to the candidate
+  // for as long as anyone is, and each watch is in the audit log.
+  const [watchers, setWatchers] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -144,6 +147,7 @@ export function ExamRoom({
     shareRef.current = null;
     for (const pc of peers.current.values()) pc.close();
     peers.current.clear();
+    setWatchers(0);
     setPaused(true);
     try {
       const p = await api<ExamPortal>("/api/candidate/exam/screen/stopped", { method: "POST" });
@@ -162,6 +166,7 @@ export function ExamRoom({
       peers.current.get(from)?.close();
       const pc = new RTCPeerConnection({ iceServers: (portal.ice_servers ?? []) as unknown as RTCIceServer[] });
       peers.current.set(from, pc);
+      setWatchers(peers.current.size);
       for (const t of stream.getVideoTracks()) pc.addTrack(t, stream);
       pc.onicecandidate = (e) => {
         if (e.candidate) socket.current?.sendRtc(from, { kind: "ice", candidate: e.candidate.toJSON() });
@@ -176,6 +181,7 @@ export function ExamRoom({
     } else if (kind === "stop") {
       peers.current.get(from)?.close();
       peers.current.delete(from);
+      setWatchers(peers.current.size);
     }
   }
 
@@ -350,6 +356,11 @@ export function ExamRoom({
         <p className="bg-ok-soft px-5 py-1.5 text-xs font-medium text-ok">
           <span aria-hidden="true">● </span>Monitoring active: {monitoringSummary(portal).join(" · ")}
         </p>
+        {watchers > 0 && (
+          <p role="status" className="bg-accent px-5 py-1.5 text-xs font-medium text-white">
+            <span aria-hidden="true">● </span>An examiner is watching your screen. It is live and not recorded.
+          </p>
+        )}
         <p className="sr-only" aria-live="polite">{spoken}</p>
       </div>
 

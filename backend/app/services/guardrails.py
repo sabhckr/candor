@@ -3,7 +3,8 @@
 Candor observes behaviour (what was visible, audible, measured) and never characterises the
 person behind it. This list backs three checks: organisation-defined observation categories,
 AI-written descriptions (rejected, not edited, if they match), and interviewer quick tags.
-Interviewers' free-text notes are their own judgement and are not filtered.
+Notes written by staff (interview notes, exam review notes, the identity-check note) are
+checked too: a note describes what was seen or heard, not the person.
 """
 
 from __future__ import annotations

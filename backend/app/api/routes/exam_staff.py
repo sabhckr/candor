@@ -56,6 +56,7 @@ from app.schemas.exams import (
 )
 from app.services import audit, evidence, exam_board, exam_reports, exam_runtime
 from app.services import exam_sessions as sessions
+from app.services.categories import check_wording
 from app.services.email import queue_email
 from app.services.exam_sessions import PRE_START, S
 from app.services.interviews import issue_invitation
@@ -71,6 +72,11 @@ NOT_BUILT = (
 
 def _not_found() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+
+
+def es_candidate(db: Session, es: ExamSession) -> uuid.UUID | None:
+    iv = db.get(Interview, es.interview_id)
+    return iv.candidate_id if iv else None
 
 
 def _exam(db: Session, ctx: StaffContext, exam_id: uuid.UUID) -> Exam:
@@ -326,6 +332,8 @@ def identity_review(
 ) -> ReportOut:
     """A person's comparison of the identity photo with the candidate. Never automatic."""
     es = _sitting(db, ctx, session_id)
+    # Same rule as interview notes: describe what was seen, not the person.
+    check_wording(body.note, what="notes")
     review = _review(db, es)
     review.identity_result = body.result
     review.identity_note = body.note
@@ -343,6 +351,7 @@ def save_review(
 ) -> ReportOut:
     """HR notes and the decision. The decision is only ever set here, by a person."""
     es = _sitting(db, ctx, session_id)
+    check_wording(body.notes, what="notes")
     review = _review(db, es)
     review.notes = body.notes
     if body.decision != review.decision:
@@ -475,20 +484,20 @@ async def board_socket(ws: WebSocket, exam_id: uuid.UUID) -> None:
         return
     cookies = dict(ws.cookies)
 
-    def auth(db: Session) -> tuple[str, uuid.UUID] | None:
+    def auth(db: Session) -> tuple[str, uuid.UUID, uuid.UUID] | None:
         ctx = staff_from_token(db, cookies.get(STAFF_COOKIE))
         exam = db.get(Exam, exam_id)
         if ctx is None or exam is None or exam.org_id != ctx.user.org_id:
             return None
         if ctx.user.role not in HR_ROLES:
             return None
-        return ctx.session.csrf_token, ctx.user.org_id
+        return ctx.session.csrf_token, ctx.user.org_id, ctx.user.id
 
     ident = await in_db(auth)
     if ident is None:
         await ws.close(code=1008)
         return
-    csrf, org_id = ident
+    csrf, org_id, user_id = ident
     await ws.accept()
     try:
         hello = await asyncio.wait_for(ws.receive_json(), timeout=10)
@@ -518,6 +527,49 @@ async def board_socket(ws: WebSocket, exam_id: uuid.UUID) -> None:
             return None
         es = sessions.session_for(db, iv_id)
         return iv_id if es is not None and es.exam_id == exam_id and es.org_id == org_id else None
+
+    # Sittings this examiner is watching right now. Every start and stop is written to the
+    # audit log: who watched which candidate's screen, and when.
+    watching: set[uuid.UUID] = set()
+
+    def audit_watch(db: Session, iv_id: uuid.UUID, started: bool, how: str = "") -> None:
+        es = sessions.session_for(db, iv_id)
+        if es is None:
+            return
+        action = "exam.screen_watch_started" if started else "exam.screen_watch_stopped"
+        audit.record(
+            db,
+            org_id=org_id,
+            actor_type=ActorType.USER,
+            actor_id=user_id,
+            action=action,
+            target_type="exam_session",
+            target_id=es.id,
+            details={"candidate_id": str(es_candidate(db, es)), **({"how": how} if how else {})},
+        )
+        db.commit()
+
+    def stop_watch(iv_id: uuid.UUID, how: str) -> None:
+        """Record the end of a watch and tell the candidate's page. Plain blocking code with
+        no awaits, because it also runs while the socket is being torn down (the examiner's
+        browser closed), where an awaited call could be cancelled before the audit is
+        written. It is one short database write."""
+        if iv_id not in watching:
+            return
+        watching.discard(iv_id)
+        gen = get_db()
+        db = next(gen)
+        try:
+            audit_watch(db, iv_id, started=False, how=how)
+        finally:
+            db.close()
+        # So the candidate's "being watched" notice goes away even when the examiner's
+        # browser simply closed.
+        publish_exam(
+            exam_id,
+            iv_id,
+            {"type": "rtc", "from": peer, "to": "candidate", "data": {"kind": "stop"}},
+        )
 
     async with bus.subscribe(exam_id) as sub:
         await ws.send_json(
@@ -550,13 +602,28 @@ async def board_socket(ws: WebSocket, exam_id: uuid.UUID) -> None:
                     if len(str(data)) > 20_000:
                         continue
                     iv_id = await in_db(functools.partial(in_this_exam, interview_id=target))
-                    if iv_id is not None:
-                        publish_exam(
-                            exam_id,
-                            iv_id,
-                            {"type": "rtc", "from": peer, "to": "candidate", "data": data},
-                        )
+                    if iv_id is None:
+                        continue
+                    kind = data.get("kind")
+                    if kind == "stop":
+                        stop_watch(iv_id, "examiner stopped")
+                        continue
+                    if kind == "watch":
+                        # Audited before the request reaches the candidate's page.
+                        if iv_id not in watching:
+                            watching.add(iv_id)
+                            await in_db(functools.partial(audit_watch, iv_id=iv_id, started=True))
+                    elif iv_id not in watching:
+                        continue  # no signalling without an audited watch
+                    publish_exam(
+                        exam_id,
+                        iv_id,
+                        {"type": "rtc", "from": peer, "to": "candidate", "data": data},
+                    )
         except (WebSocketDisconnect, ValueError, RuntimeError):
             pass
         finally:
             task.cancel()
+            for iv_id in list(watching):
+                with contextlib.suppress(Exception):
+                    stop_watch(iv_id, "examiner disconnected")

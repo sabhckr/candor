@@ -167,6 +167,15 @@ Plain summary of the controls added with exams. Limits are in
 - The two WebSockets (candidate, board) use the interview room's handshake: allowed
   Origin, cookie, then the CSRF token as the first message.
 
+### One start, one end
+- Starting and ending a sitting are each a single conditional database update ("only while
+  still ready", "only while still running"). Two requests arriving together cannot both
+  succeed, so a sitting has one paper, one start time, one result and one receipt email.
+
+### Staff notes
+- HR notes and the identity-check note on a sitting pass the same wording guardrail as
+  interview notes: a note that characterises the person is refused and nothing is saved.
+
 ### Correct answers
 - Marking happens on the server. Correct answers, question-version ids and original option
   positions are not in any candidate response; a test walks the OpenAPI schema of every
@@ -185,8 +194,8 @@ Plain summary of the controls added with exams. Limits are in
 ### Audit
 - Written to the existing hash-chained log: every state change of a sitting, assignments,
   exceptions (with the reason), allow-continue, added time, revocations, identity reviews,
-  decisions, report views, evidence views, exports, emails sent or bounced, and evidence
-  deletions. `candor verify-audit` covers them.
+  decisions, report views, evidence views, exports, emails sent or bounced, evidence
+  deletions, and every start and stop of an examiner watching a shared screen. `candor verify-audit` covers them.
 - The activity record (`session_events`) is append-only by database trigger on PostgreSQL.
 
 ### Rate limits

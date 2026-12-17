@@ -6,10 +6,11 @@ from __future__ import annotations
 import random
 import uuid
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -186,11 +187,32 @@ def start(db: Session, es: ExamSession, iv: Interview) -> None:
         raise HTTPException(status.HTTP_409_CONFLICT, "this exam has not opened yet")
     if exam.closes_at is not None and now >= as_utc(exam.closes_at):
         raise HTTPException(status.HTTP_409_CONFLICT, "this exam has closed")
-    es.served = build_paper(db, exam)
-    es.started_at = now
-    es.deadline_at = now + timedelta(minutes=exam.duration_minutes)
-    es.last_heartbeat_at = now
-    es.connection_lost = False
+    # Claim the start in one statement that succeeds only while the sitting is still ready.
+    # Two Start requests can both have read "ready" (a double click, a retry, two tabs):
+    # the database lets exactly one of them through, so there is one paper and one start
+    # time, and the answers can never be marked against a paper the candidate did not see.
+    claimed = cast(
+        "CursorResult[Any]",
+        db.execute(
+            update(ExamSession)
+            .where(
+                ExamSession.id == es.id,
+                ExamSession.state == S.READY,
+                ExamSession.started_at.is_(None),
+            )
+            .values(
+                served=build_paper(db, exam),
+                started_at=now,
+                deadline_at=now + timedelta(minutes=exam.duration_minutes),
+                last_heartbeat_at=now,
+                connection_lost=False,
+            )
+            .execution_options(synchronize_session=False)
+        ),
+    )
+    db.refresh(es)
+    if claimed.rowcount != 1:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam has already been started")
     transition(db, es, S.ACTIVE)
     notify(db, es, "exam_started")
 
@@ -379,12 +401,29 @@ def finish(db: Session, es: ExamSession, how: ExamState) -> None:
     if es.state not in RUNNING:
         return
     now = utcnow()
-    if es.paused_at is not None:
-        es.paused_at = None
-        es.pause_reason = None
-    es.ended_at = now
-    if how == S.SUBMITTED:
-        es.submitted_at = now
+    # Claim the end the same way as the start: a submit racing the deadline sweep (or a
+    # double click on Submit) ends the sitting once, marks it once and sends one email.
+    claimed = cast(
+        "CursorResult[Any]",
+        db.execute(
+            update(ExamSession)
+            .where(
+                ExamSession.id == es.id,
+                ExamSession.state.in_(list(RUNNING)),
+                ExamSession.ended_at.is_(None),
+            )
+            .values(
+                ended_at=now,
+                submitted_at=now if how == S.SUBMITTED else None,
+                paused_at=None,
+                pause_reason=None,
+            )
+            .execution_options(synchronize_session=False)
+        ),
+    )
+    db.refresh(es)
+    if claimed.rowcount != 1:
+        return
     actor = ActorType.CANDIDATE if how == S.SUBMITTED else ActorType.SYSTEM
     transition(db, es, how, actor_type=actor)
     mark(db, es)
