@@ -107,7 +107,7 @@ candor/
 ├── scripts/                   gen-api-types.sh (OpenAPI → TS), fetch-vision-assets.sh
 ├── docs/                        architecture, security, roadmap, testing, deployment
 ├── docker-compose.yml           postgres, redis, api, web
-└── .github/workflows/ci.yml
+└── .github/workflows/         ci.yml (backend, web), app-check.yml (helper on 3 systems, only when it changes)
 ```
 
 Planned additions: `backend/app/reports/`, `agent/` (optional managed desktop agent,
