@@ -60,7 +60,9 @@ rejects a candidate automatically.
 - What the browser reports is taken on trust. A modified browser could report anything.
 - Sharing is live only and never recorded. The picture leaves the candidate's computer only
   while an examiner has pressed **Watch screen** for that candidate. Each watch is written
-  to the audit log when it starts and when it stops (who, which candidate, when), and the
+  to the audit log when it starts and when it stops (who, which candidate, when). A watch
+  is refused, and nothing is logged, when the exam is not running or the candidate is not
+  sharing at that moment. If the start cannot be logged the watch does not happen. The
   candidate's page shows "An examiner is watching your screen" for as long as anyone is.
   *The audit trail is verified by API tests; the notice has not been seen in a browser.* When nobody is
   watching, nothing is sent; the share still has to stay on, which is what lets Candor

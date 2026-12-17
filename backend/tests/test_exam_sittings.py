@@ -1634,3 +1634,145 @@ def test_a_watch_request_for_another_exams_candidate_is_ignored(app_client, hr, 
         )
     assert _watch_events(db) == []
     assert exam["id"] != other_exam["id"]
+
+
+def board_reply(board: Any) -> dict[str, Any]:
+    """The next message on the board socket that is not a pushed row."""
+    for _ in range(10):
+        msg = board.receive_json()
+        if msg["type"] != "row":
+            return dict(msg)
+    raise AssertionError("no reply on the board socket")
+
+
+def test_a_watch_is_refused_and_not_logged_when_no_screen_is_being_shared(app_client, hr, db):
+    # Paused: the candidate stopped sharing, so there is nothing to watch.
+    s, exam, row = ready(hr, app_client.app, safeguards={"screen_share": True})
+    s.start()
+    s.post("/api/candidate/exam/screen/stopped")
+    with app_client.websocket_connect(
+        f"/api/ws/exam-board/{exam['id']}", headers={"origin": ORIGIN}
+    ) as board:
+        board.send_json({"csrf": hr.csrf})
+        board.receive_json()
+        rtc(board, row["interview_id"], "watch")
+        assert board_reply(board) == {"type": "watch_refused", "interview_id": row["interview_id"]}
+        # A stop without a watch writes nothing either.
+        rtc(board, row["interview_id"], "stop")
+    assert _watch_events(db) == []
+
+
+def test_an_exam_without_screen_sharing_cannot_be_watched(app_client, hr, db):
+    s, exam, row = ready(hr, app_client.app)
+    s.start()
+    with s.c.websocket_connect("/api/ws/exam", headers={"origin": ORIGIN}) as cand:
+        cand.send_json({"csrf": s.csrf})
+        assert cand.receive_json()["type"] == "clock"
+        with app_client.websocket_connect(
+            f"/api/ws/exam-board/{exam['id']}", headers={"origin": ORIGIN}
+        ) as board:
+            board.send_json({"csrf": hr.csrf})
+            board.receive_json()
+            rtc(board, row["interview_id"], "watch")
+            assert board_reply(board)["type"] == "watch_refused"
+        # Nothing reached the candidate's page: the next thing it hears is its own heartbeat.
+        cand.send_json({"type": "hb"})
+        assert cand.receive_json()["type"] == "clock"
+    assert _watch_events(db) == []
+
+
+def test_a_watch_whose_start_cannot_be_logged_does_not_happen(app_client, hr, db, monkeypatch):
+    s, exam, row = ready(hr, app_client.app, safeguards={"screen_share": True})
+    s.start()
+    real = audit.record
+
+    def failing(db_: Any, **kw: Any) -> Any:
+        if kw.get("action") == "exam.screen_watch_started":
+            raise RuntimeError("audit log unavailable")
+        return real(db_, **kw)
+
+    monkeypatch.setattr(audit, "record", failing)
+    with s.c.websocket_connect("/api/ws/exam", headers={"origin": ORIGIN}) as cand:
+        cand.send_json({"csrf": s.csrf})
+        assert cand.receive_json()["type"] == "clock"
+        with app_client.websocket_connect(
+            f"/api/ws/exam-board/{exam['id']}", headers={"origin": ORIGIN}
+        ) as board:
+            board.send_json({"csrf": hr.csrf})
+            board.receive_json()
+            rtc(board, row["interview_id"], "watch")
+            assert board_reply(board)["type"] == "watch_refused"
+            rtc(board, row["interview_id"], "stop")
+        cand.send_json({"type": "hb"})
+        assert cand.receive_json()["type"] == "clock"
+    # No start was saved, so there is no "stopped" entry without one, and nothing was sent.
+    assert _watch_events(db) == []
+
+
+def test_an_older_note_does_not_block_the_decision_but_is_checked_when_edited(app_client, hr, db):
+    from app.models import ExamReview
+
+    _exam, row = finished(hr, app_client.app, db, safeguards={"identity": True})
+    sid = row["session_id"]
+    # A note saved before the wording rule applied to exam notes.
+    old = "Seemed nervous on the phone beforehand"
+    db.add(ExamReview(session_id=uuid.UUID(sid), notes=old, identity_note=old))
+    db.commit()
+    url = f"/api/exam-sittings/{sid}/review"
+    kept = put(hr, url, {"notes": old, "decision": "advance"})
+    assert kept.status_code == 200 and kept.json()["decision"] == "advance"
+    assert kept.json()["notes"] == old
+    same_id = hr.post(
+        f"/api/exam-sittings/{sid}/identity-review", {"result": "matches", "note": old}
+    )
+    assert same_id.status_code == 200
+    # Editing the note brings it under the rule.
+    edited = put(hr, url, {"notes": old + " and evasive", "decision": "hold"})
+    assert edited.status_code == 422
+    db.expire_all()
+    assert db.scalar(select(ExamReview)).decision == "advance"
+    cleaned = put(hr, url, {"notes": "Spoke quietly on the phone beforehand", "decision": "hold"})
+    assert cleaned.status_code == 200 and cleaned.json()["decision"] == "hold"
+
+
+def test_watch_audit_writes_never_run_on_the_servers_event_loop(app_client, hr, db, monkeypatch):
+    """The audit write waits for a lock other activity in the organisation also takes. On
+    the event loop that wait would stall every live interview and exam on the server."""
+    import asyncio
+
+    s, exam, row = ready(hr, app_client.app, safeguards={"screen_share": True})
+    s.start()
+    real = audit.record
+    on_loop: dict[str, bool] = {}
+
+    def spying(db_: Any, **kw: Any) -> Any:
+        if str(kw.get("action", "")).startswith("exam.screen_watch_"):
+            try:
+                asyncio.get_running_loop()
+                running = True
+            except RuntimeError:
+                running = False
+            on_loop[f"{kw['action']} {kw.get('details', {}).get('how', '')}".strip()] = running
+        return real(db_, **kw)
+
+    monkeypatch.setattr(audit, "record", spying)
+    with s.c.websocket_connect("/api/ws/exam", headers={"origin": ORIGIN}) as cand:
+        cand.send_json({"csrf": s.csrf})
+        cand.receive_json()
+        with app_client.websocket_connect(
+            f"/api/ws/exam-board/{exam['id']}", headers={"origin": ORIGIN}
+        ) as board:
+            board.send_json({"csrf": hr.csrf})
+            board.receive_json()
+            rtc(board, row["interview_id"], "watch")
+            assert cand.receive_json()["data"] == {"kind": "watch"}
+            rtc(board, row["interview_id"], "stop")
+            assert cand.receive_json()["data"] == {"kind": "stop"}
+            rtc(board, row["interview_id"], "watch")
+            assert cand.receive_json()["data"] == {"kind": "watch"}
+        assert cand.receive_json()["data"] == {"kind": "stop"}
+    assert on_loop == {
+        "exam.screen_watch_started": False,
+        "exam.screen_watch_stopped examiner stopped": False,
+        "exam.screen_watch_stopped examiner disconnected": False,
+    }

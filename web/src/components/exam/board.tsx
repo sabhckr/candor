@@ -114,6 +114,7 @@ export function ExamBoard() {
         const msg = JSON.parse(ev.data as string) as
           | { type: "welcome"; ice_servers: RTCIceServer[] }
           | { type: "row"; row: SittingRow }
+          | { type: "watch_refused"; interview_id: string }
           | { type: "rtc"; data: { kind: string; sdp?: string; candidate?: RTCIceCandidateInit } };
         if (msg.type === "welcome") {
           ice.current = msg.ice_servers ?? [];
@@ -125,6 +126,12 @@ export function ExamBoard() {
               ? list.map((r) => (r.session_id === msg.row.session_id ? msg.row : r))
               : [...list, msg.row];
           });
+        } else if (msg.type === "watch_refused") {
+          // Nothing was sent to the candidate and nothing was logged as watched.
+          pc.current?.close();
+          pc.current = null;
+          setWatching(null);
+          setError("This candidate is not sharing a screen right now, so there is nothing to watch.");
         } else if (msg.type === "rtc") void onRtc(msg.data);
       };
       sock.onclose = () => {

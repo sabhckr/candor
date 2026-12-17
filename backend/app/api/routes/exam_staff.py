@@ -7,7 +7,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import logging
 import secrets
+import threading
 import uuid
 from typing import Any
 
@@ -34,7 +36,15 @@ from app.api.deps import (
 from app.core.config import get_settings
 from app.core.db import as_utc, get_db, utcnow
 from app.core.security import constant_time_equals
-from app.models import Candidate, EvidenceItem, Exam, ExamReview, ExamSession, Interview
+from app.models import (
+    Candidate,
+    EvidenceItem,
+    Exam,
+    ExamReview,
+    ExamSession,
+    Interview,
+    SessionEvent,
+)
 from app.models.enums import ActorType
 from app.realtime.bus import bus
 from app.realtime.exam_bus import publish_exam
@@ -61,6 +71,7 @@ from app.services.email import queue_email
 from app.services.exam_sessions import PRE_START, S
 from app.services.interviews import issue_invitation
 
+log = logging.getLogger("candor.exams")
 router = APIRouter(prefix="/api", tags=["exam sittings"])
 HR = Depends(require_roles(*HR_ROLES))
 
@@ -72,11 +83,6 @@ NOT_BUILT = (
 
 def _not_found() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, "not found")
-
-
-def es_candidate(db: Session, es: ExamSession) -> uuid.UUID | None:
-    iv = db.get(Interview, es.interview_id)
-    return iv.candidate_id if iv else None
 
 
 def _exam(db: Session, ctx: StaffContext, exam_id: uuid.UUID) -> Exam:
@@ -333,7 +339,11 @@ def identity_review(
     """A person's comparison of the identity photo with the candidate. Never automatic."""
     es = _sitting(db, ctx, session_id)
     # Same rule as interview notes: describe what was seen, not the person.
-    check_wording(body.note, what="notes")
+    # Checked only when the note changes, so a note saved before this rule existed does not
+    # block recording the result.
+    earlier = exam_board.review_of(db, es.id)
+    if body.note != (earlier.identity_note if earlier else ""):
+        check_wording(body.note, what="notes")
     review = _review(db, es)
     review.identity_result = body.result
     review.identity_note = body.note
@@ -351,7 +361,11 @@ def save_review(
 ) -> ReportOut:
     """HR notes and the decision. The decision is only ever set here, by a person."""
     es = _sitting(db, ctx, session_id)
-    check_wording(body.notes, what="notes")
+    # Checked only when the notes change: an older note that the rule would now refuse must
+    # not stop HR from changing the decision. It is checked the next time it is edited.
+    earlier = exam_board.review_of(db, es.id)
+    if body.notes != (earlier.notes if earlier else ""):
+        check_wording(body.notes, what="notes")
     review = _review(db, es)
     review.notes = body.notes
     if body.decision != review.decision:
@@ -528,15 +542,15 @@ async def board_socket(ws: WebSocket, exam_id: uuid.UUID) -> None:
         es = sessions.session_for(db, iv_id)
         return iv_id if es is not None and es.exam_id == exam_id and es.org_id == org_id else None
 
-    # Sittings this examiner is watching right now. Every start and stop is written to the
-    # audit log: who watched which candidate's screen, and when.
-    watching: set[uuid.UUID] = set()
+    # Sittings this examiner is watching right now, with the ids the audit entries carry.
+    # Every start and stop is written to the audit log: who watched which candidate's
+    # screen, and when. A sitting is added only after its "started" entry was saved, so a
+    # "stopped" entry always has a matching start.
+    watching: dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID]] = {}
 
-    def audit_watch(db: Session, iv_id: uuid.UUID, started: bool, how: str = "") -> None:
-        es = sessions.session_for(db, iv_id)
-        if es is None:
-            return
-        action = "exam.screen_watch_started" if started else "exam.screen_watch_stopped"
+    def _audit_watch(
+        db: Session, session_id: uuid.UUID, candidate_id: uuid.UUID, action: str, how: str = ""
+    ) -> None:
         audit.record(
             db,
             org_id=org_id,
@@ -544,27 +558,48 @@ async def board_socket(ws: WebSocket, exam_id: uuid.UUID) -> None:
             actor_id=user_id,
             action=action,
             target_type="exam_session",
-            target_id=es.id,
-            details={"candidate_id": str(es_candidate(db, es)), **({"how": how} if how else {})},
+            target_id=session_id,
+            details={"candidate_id": str(candidate_id), **({"how": how} if how else {})},
         )
         db.commit()
 
+    def start_watch(db: Session, iv_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID] | None:
+        """Write the "started" entry, if there is a screen to watch: the exam is running and
+        the candidate's last screen-share event says they are sharing. Otherwise nothing is
+        logged and nothing is sent to the candidate, so the log never claims a screen was
+        watched when none was shown."""
+        es = sessions.session_for(db, iv_id)
+        iv = db.get(Interview, iv_id)
+        if es is None or iv is None or es.state != S.ACTIVE:
+            return None
+        last = db.scalar(
+            select(SessionEvent.type)
+            .where(SessionEvent.session_id == es.id, SessionEvent.type.like("screen_share_%"))
+            .order_by(SessionEvent.id.desc())
+            .limit(1)
+        )
+        if last not in ("screen_share_started", "screen_share_resumed"):
+            return None
+        _audit_watch(db, es.id, iv.candidate_id, "exam.screen_watch_started")
+        return es.id, iv.candidate_id
+
     def stop_watch(iv_id: uuid.UUID, how: str) -> None:
-        """Record the end of a watch and tell the candidate's page. Plain blocking code with
-        no awaits, because it also runs while the socket is being torn down (the examiner's
-        browser closed), where an awaited call could be cancelled before the audit is
-        written. It is one short database write."""
-        if iv_id not in watching:
+        """Write the "stopped" entry and tell the candidate's page, so its "being watched"
+        notice goes away even when the examiner's browser simply closed. Always called off
+        the event loop (a worker thread): the audit write waits for a lock that other
+        activity in the organisation also takes, and must never hold up other live
+        interviews and exams while it waits."""
+        ids = watching.pop(iv_id, None)
+        if ids is None:
             return
-        watching.discard(iv_id)
         gen = get_db()
         db = next(gen)
         try:
-            audit_watch(db, iv_id, started=False, how=how)
+            _audit_watch(db, ids[0], ids[1], "exam.screen_watch_stopped", how)
+        except Exception:
+            log.exception("could not record the end of a screen watch")
         finally:
             db.close()
-        # So the candidate's "being watched" notice goes away even when the examiner's
-        # browser simply closed.
         publish_exam(
             exam_id,
             iv_id,
@@ -606,13 +641,23 @@ async def board_socket(ws: WebSocket, exam_id: uuid.UUID) -> None:
                         continue
                     kind = data.get("kind")
                     if kind == "stop":
-                        stop_watch(iv_id, "examiner stopped")
+                        await asyncio.to_thread(stop_watch, iv_id, "examiner stopped")
                         continue
-                    if kind == "watch":
-                        # Audited before the request reaches the candidate's page.
-                        if iv_id not in watching:
-                            watching.add(iv_id)
-                            await in_db(functools.partial(audit_watch, iv_id=iv_id, started=True))
+                    if kind == "watch" and iv_id not in watching:
+                        # Audited before the request reaches the candidate's page. If the
+                        # entry cannot be saved, or there is no screen to watch, the
+                        # request goes no further.
+                        try:
+                            ids = await in_db(functools.partial(start_watch, iv_id=iv_id))
+                        except Exception:  # noqa: BLE001 (refuse the watch; keep the board alive)
+                            log.exception("could not record the start of a screen watch")
+                            ids = None
+                        if ids is None:
+                            await ws.send_json(
+                                {"type": "watch_refused", "interview_id": str(iv_id)}
+                            )
+                            continue
+                        watching[iv_id] = ids
                     elif iv_id not in watching:
                         continue  # no signalling without an audited watch
                     publish_exam(
@@ -624,6 +669,9 @@ async def board_socket(ws: WebSocket, exam_id: uuid.UUID) -> None:
             pass
         finally:
             task.cancel()
+            # The socket is being torn down, where an awaited call can be cancelled before
+            # the entry is written. A plain thread is neither awaited nor on the event loop.
             for iv_id in list(watching):
-                with contextlib.suppress(Exception):
-                    stop_watch(iv_id, "examiner disconnected")
+                threading.Thread(
+                    target=stop_watch, args=(iv_id, "examiner disconnected"), daemon=True
+                ).start()
