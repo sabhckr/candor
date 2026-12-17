@@ -23,7 +23,7 @@ database must be dedicated to tests.
 | `tests/test_app_check_helper.py` | the real helper script: name normalising, `ps`/`tasklist`/`/proc` parsing, list matching, https rule, a full run against the API until the room ends, Ctrl+C sends a final report, `--preview` sends nothing, the downloadable copy matches the source |
 | `tests/test_live_rules.py` | rule thresholds and wording, needs-verification patterns, guardrail on rule and AI text, AI input is numbers + transcript only |
 | `tests/test_exams.py` | question bank: one correct option, validation, versions kept on edit, archive never deletes, immutable versions (PostgreSQL trigger); CSV import preview, per-row errors, all-or-nothing confirm, size and row limits; exams: 30-question build, totals, pinned versions, per-topic selection, safeguard validation, archive; HR-only access, CSRF, organisation isolation |
-| `tests/test_exam_sittings.py` | candidate CSV; emailed links through the job queue, retries, bounces; expired, revoked and replaced links; one sitting per link; the state machine and its audit trail; nothing accepted before consent; exact safeguard list in the consent record; decline and reconsider; re-agreement when safeguards change; approval links single-use, expiring, superseded, rate-limited and bound to their candidate; identity photo encrypted and reviewed; HR exceptions with a mandatory reason; server clock and deadline; no correct answers in any candidate schema; idempotent autosave and refresh; candidate isolation; submit stops all monitoring; screen-share refusal, pause, allowance and resume; events stored once and in order; lost and restored connections; sockets; snapshots rate-limited and encrypted; 7-day deletion of files and rows; role and organisation checks on board, evidence and exports; board statuses; marking rules; report; decision only by a person; exports; two Start requests give one paper and one start time; a submit racing the deadline ends and marks once; judgemental HR notes refused; every screen watch audited at start and stop, including when the examiner's browser closes |
+| `tests/test_exam_sittings.py` | candidate CSV; emailed links through the job queue, retries, bounces; expired, revoked and replaced links; one sitting per link; the state machine and its audit trail; nothing accepted before consent; exact safeguard list in the consent record; decline and reconsider; re-agreement when safeguards change; approval links single-use, expiring, superseded, rate-limited and bound to their candidate; identity photo encrypted and reviewed; HR exceptions with a mandatory reason; server clock and deadline; no correct answers in any candidate schema; idempotent autosave and refresh; candidate isolation; submit stops all monitoring; screen-share refusal, pause, allowance and resume; events stored once and in order; lost and restored connections; sockets; snapshots rate-limited and encrypted; 7-day deletion of files and rows; role and organisation checks on board, evidence and exports; board statuses; marking rules; report; decision only by a person; exports; two Start requests give one paper and one start time; a submit racing the deadline ends and marks once; judgemental HR notes refused; every screen watch audited at start and stop, including when the examiner's browser closes; a watch refused and not logged when nothing is shared or the start cannot be logged; watch audit writes never on the event loop; older notes do not block the decision; **two Start requests released at the same instant on separate threads and connections have exactly one winner (15 rounds), and a Submit at the same instant as the deadline sweep ends and marks the sitting once (15 rounds)** |
 | `tests/test_exam_wording.py` | every exam label, status and email passes the wording guardrail; emails name the organisation and never ask for a password; the agreement lists only what is switched on and claims nothing a browser cannot do |
 
 ## Frontend
@@ -99,6 +99,18 @@ to stderr, which Chrome shows as a console error.
   lock, Wake Lock).
 * The helper on real Windows and Linux desktops with the listed apps running.
 * Screen-reader pass (VoiceOver, NVDA) over the candidate flow.
+
+## Step 5 browser checks owed (not verified until done in a real browser)
+
+Listed here so they are not forgotten or assumed. See [DECISIONS.md](DECISIONS.md), R2 and R3.
+
+- The candidate's page shows **"An examiner is watching your screen"** while an examiner
+  watches, and the notice goes away when the examiner stops or closes their tab.
+- The examiner sees **"This candidate is not sharing a screen right now, so there is nothing
+  to watch"** when they press Watch screen and the candidate is not sharing.
+- After the Chrome/Edge rule is built: a screen-share exam opened in Firefox or Safari is
+  stopped at the device check with a clear message; the same exam works in Chrome and Edge;
+  an exam without screen sharing works in all four.
 
 ## Written exams: what has not been run
 

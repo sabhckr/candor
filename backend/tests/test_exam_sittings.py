@@ -1776,3 +1776,153 @@ def test_watch_audit_writes_never_run_on_the_servers_event_loop(app_client, hr, 
         "exam.screen_watch_stopped examiner stopped": False,
         "exam.screen_watch_stopped examiner disconnected": False,
     }
+
+
+# ------------------------------------------------------------------ truly simultaneous requests
+
+ROUNDS = 15
+
+
+def _together(*calls: Any) -> list[Any]:
+    """Run the calls in separate threads, each with its own database connection, released
+    at the same instant. Each call has already read the sitting before the release, which
+    is the moment two overlapping requests are in. Returns what each returned or raised."""
+    import threading
+
+    from app.core.db import get_db
+
+    gate = threading.Barrier(len(calls))
+    out: list[Any] = [None] * len(calls)
+
+    def run(i: int, call: Any) -> None:
+        db = next(get_db())
+        try:
+            es = db.scalar(select(ExamSession).where(ExamSession.id == call[0]))
+            assert es is not None
+            _ = es.state, es.started_at, es.ended_at  # the read each request has made
+            gate.wait(timeout=20)
+            out[i] = call[1](db, es)
+            db.commit()
+        except Exception as exc:  # noqa: BLE001 (the outcome under test)
+            db.rollback()
+            out[i] = exc
+        finally:
+            db.close()
+
+    threads = [threading.Thread(target=run, args=(i, c)) for i, c in enumerate(calls)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert not any(t.is_alive() for t in threads), "a request never finished"
+    return out
+
+
+def _many_ready(hr: Staff, app: Any, n: int, **exam_over: Any) -> list[Sitter]:
+    exam = make_exam(hr, **exam_over)
+    emails = [f"round{i}@example.org" for i in range(n)]
+    invite(hr, exam, [add_candidate(hr, e, f"Round {i}") for i, e in enumerate(emails)])
+    sitters = [Sitter(app, e) for e in emails]
+    for s in sitters:
+        s.to_ready()
+    return sitters
+
+
+def test_two_start_requests_at_the_same_moment_have_exactly_one_winner(app_client, hr, db):
+    """Two Start requests that overlap for real: separate threads, separate database
+    connections, both past the "ready" check, released together. Repeated 15 times."""
+    from fastapi import HTTPException
+
+    from app.models import Interview
+
+    sitters = _many_ready(hr, app_client.app, ROUNDS)
+    ids = [x.id for x in db.scalars(select(ExamSession).order_by(ExamSession.created_at))]
+    assert len(ids) == ROUNDS
+
+    def start(db_: Any, es: ExamSession) -> list[dict[str, Any]]:
+        exam_runtime.start(db_, es, db_.get(Interview, es.interview_id))
+        return list(es.served)
+
+    for sid, sitter in zip(ids, sitters, strict=True):
+        a, b = _together((sid, start), (sid, start))
+        winners = [r for r in (a, b) if isinstance(r, list)]
+        refused = [r for r in (a, b) if isinstance(r, HTTPException)]
+        assert len(winners) == 1 and len(refused) == 1, (a, b)
+        assert refused[0].status_code == 409
+        db.expire_all()
+        es = db.get(ExamSession, sid)
+        # One paper (the winner's), one start time, one "active" transition.
+        assert es.state == ExamState.ACTIVE and es.served == winners[0]
+        assert es.started_at is not None and es.deadline_at is not None
+        starts = [
+            e
+            for e in db.scalars(
+                select(AuditEvent).where(
+                    AuditEvent.action == "exam.state_changed", AuditEvent.target_id == str(sid)
+                )
+            )
+            if e.details["to"] == "active"
+        ]
+        assert len(starts) == 1
+        # The candidate's page gets that same paper, so answers match their questions.
+        shown = sitter.get("/api/candidate/exam/paper").json()["questions"]
+        assert len(shown) == len(es.served)
+    ok, _ = audit.verify_chain(db, db.get(ExamSession, ids[0]).org_id)
+    assert ok
+
+
+def test_a_submit_at_the_same_moment_as_the_deadline_sweep_ends_the_sitting_once(
+    app_client, hr, db
+):
+    """The candidate's Submit and the deadline sweep hit the same running sitting at the
+    same instant, each on its own thread and connection. Repeated 15 times."""
+    from app.models import ExamResult
+
+    sitters = _many_ready(hr, app_client.app, ROUNDS)
+    for s in sitters:
+        paper = s.start()
+        s.answer(0, right(paper, 0))
+    ids = [x.id for x in db.scalars(select(ExamSession).order_by(ExamSession.created_at))]
+    # Every deadline has just passed, so the sweep will end each sitting it reaches.
+    for es in db.scalars(select(ExamSession)):
+        es.deadline_at = utcnow() - timedelta(seconds=1)
+    db.commit()
+
+    def submit(db_: Any, es: ExamSession) -> str:
+        # What the submit route does once the request is past its own deadline check.
+        exam_runtime.finish(db_, es, ExamState.SUBMITTED)
+        return "submit"
+
+    def sweep(db_: Any, es: ExamSession) -> str:
+        # What the scheduled sweep does for each running sitting.
+        exam_runtime.enforce(db_, es)
+        return "sweep"
+
+    for sid in ids:
+        a, b = _together((sid, submit), (sid, sweep))
+        assert {a, b} == {"submit", "sweep"}, (a, b)  # neither request errored
+        db.expire_all()
+        es = db.get(ExamSession, sid)
+        assert es.state == ExamState.COMPLETED and es.ended_at is not None
+        results = db.scalars(select(ExamResult).where(ExamResult.session_id == sid)).all()
+        assert len(results) == 1 and results[0].correct == 1
+        receipts = db.scalars(
+            select(EmailMessage).where(
+                EmailMessage.interview_id == es.interview_id,
+                EmailMessage.template == "exam_received",
+            )
+        ).all()
+        assert len(receipts) == 1
+        ends = [
+            e.details["to"]
+            for e in db.scalars(
+                select(AuditEvent)
+                .where(AuditEvent.action == "exam.state_changed", AuditEvent.target_id == str(sid))
+                .order_by(AuditEvent.seq)
+            )
+        ][-2:]
+        # Ended once, by whichever request won, then marked once.
+        assert ends in (["submitted", "completed"], ["expired", "completed"])
+        assert (es.submitted_at is not None) == (ends[0] == "submitted")
+    ok, _ = audit.verify_chain(db, db.get(ExamSession, ids[0]).org_id)
+    assert ok

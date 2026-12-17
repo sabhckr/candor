@@ -64,7 +64,9 @@ rejects a candidate automatically.
   is refused, and nothing is logged, when the exam is not running or the candidate is not
   sharing at that moment. If the start cannot be logged the watch does not happen. The
   candidate's page shows "An examiner is watching your screen" for as long as anyone is.
-  *The audit trail is verified by API tests; the notice has not been seen in a browser.* When nobody is
+  *The audit trail is verified by API tests. The notice on the candidate's page and the
+  examiner's "nothing to watch" message are **not verified**: neither has been seen in a
+  real browser. That check is owed in Step 5.* When nobody is
   watching, nothing is sent; the share still has to stay on, which is what lets Candor
   notice it stopping.
 - Watching uses a direct WebRTC connection. On networks that block direct connections it

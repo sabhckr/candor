@@ -22,6 +22,17 @@ What each answer changes in the plan:
 - **D3** removes audit records from Step 7's retention work.
 - **D4** leaves the `turn-credentials` branch for Step 9.
 
+## Conditions set at the review of Steps 1 to 4 (17 Dec 2026)
+
+Requests made when pull request 5 was reviewed. Each is binding on the step it names.
+
+| # | Request | Where it lands | Status |
+| --- | --- | --- | --- |
+| R1 | Overlapping tests: a version of the double-start test where two requests really start at the same moment, and the same for submit versus the deadline sweep. | Step 2 | Done. `test_two_start_requests_at_the_same_moment_have_exactly_one_winner` and `test_a_submit_at_the_same_moment_as_the_deadline_sweep_ends_the_sitting_once`, 15 rounds each, separate threads and database connections released together. On the code before the fix both fail (two winners; two results). Run here on SQLite only; the reviewer's own PostgreSQL trial gave one winner in 15 of 15 rounds. |
+| R2 | Watch-screen notice: check "An examiner is watching your screen" and the "nothing to watch" message in a real browser during Step 5. Until then, do not call it verified. | Step 5 | Open. Both are **not verified**. The audit trail behind them is verified by API tests; the two messages are not. |
+| R3 | Chrome/Edge rule (D2): the device check does not enforce it yet. Build it in Step 5. | Step 5 | Open. Not built. |
+| R4 | Erasure change (D1): in Step 7, back up first and test the one-time database change on a copy before touching real data. | Step 7 | Open. Order to follow: (1) take a backup and confirm it restores; (2) run the change on a copy of the database; (3) run `candor verify-audit` and the test suite against the copy; (4) only then run it on real data. |
+
 ## Still open (plan Step 6)
 
 1. How long answers, results, activity events, recordings and transcripts are kept (audit
