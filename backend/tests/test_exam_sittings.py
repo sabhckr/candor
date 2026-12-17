@@ -1828,6 +1828,21 @@ def _many_ready(hr: Staff, app: Any, n: int, **exam_over: Any) -> list[Sitter]:
     return sitters
 
 
+def _session_of(db: Any, email: str) -> uuid.UUID:
+    """The sitting opened by this candidate's link (by email, not by creation order, which
+    can tie when sittings are created within the same instant)."""
+    from app.models import Candidate, Interview
+
+    sid = db.scalar(
+        select(ExamSession.id)
+        .join(Interview, Interview.id == ExamSession.interview_id)
+        .join(Candidate, Candidate.id == Interview.candidate_id)
+        .where(Candidate.email == email)
+    )
+    assert sid is not None
+    return sid
+
+
 def test_two_start_requests_at_the_same_moment_have_exactly_one_winner(app_client, hr, db):
     """Two Start requests that overlap for real: separate threads, separate database
     connections, both past the "ready" check, released together. Repeated 15 times."""
@@ -1836,8 +1851,8 @@ def test_two_start_requests_at_the_same_moment_have_exactly_one_winner(app_clien
     from app.models import Interview
 
     sitters = _many_ready(hr, app_client.app, ROUNDS)
-    ids = [x.id for x in db.scalars(select(ExamSession).order_by(ExamSession.created_at))]
-    assert len(ids) == ROUNDS
+    ids = [_session_of(db, s.email) for s in sitters]
+    assert len(set(ids)) == ROUNDS
 
     def start(db_: Any, es: ExamSession) -> list[dict[str, Any]]:
         exam_runtime.start(db_, es, db_.get(Interview, es.interview_id))
@@ -1882,7 +1897,8 @@ def test_a_submit_at_the_same_moment_as_the_deadline_sweep_ends_the_sitting_once
     for s in sitters:
         paper = s.start()
         s.answer(0, right(paper, 0))
-    ids = [x.id for x in db.scalars(select(ExamSession).order_by(ExamSession.created_at))]
+    ids = [_session_of(db, s.email) for s in sitters]
+    assert len(set(ids)) == ROUNDS
     # Every deadline has just passed, so the sweep will end each sitting it reaches.
     for es in db.scalars(select(ExamSession)):
         es.deadline_at = utcnow() - timedelta(seconds=1)
