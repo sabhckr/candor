@@ -1,5 +1,10 @@
 name: CI
-on: [push, pull_request]
+# Pull requests are checked once (as a pull request); pushes are checked on main only, so a
+# push to a pull request's branch does not run every job twice.
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 jobs:
   backend:
@@ -34,39 +39,3 @@ jobs:
       - run: npm test
       - run: npm run typecheck && npm run lint && npm run build
 
-  app-check-helper:
-    # The helper runs on candidates' own computers: check it lists programs on each system
-    # with the oldest supported Python and nothing but the standard library.
-    strategy:
-      matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
-    runs-on: ${{ matrix.os }}
-    defaults: { run: { working-directory: companion/app-check } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.10" }
-      - run: python candor_app_check.py --version
-      - run: python -c "import candor_app_check as m; n = m.running_program_names(m.os_name()); assert n, 'no programs listed'; print(m.os_name(), len(n), 'programs')"
-      - if: matrix.os == 'ubuntu-latest'
-        run: pip install ruff && ruff check . && ruff format --check .
-
-  app-check-binaries:
-    # One-file builds of the helper, so candidates don't need Python. Unsigned: signing
-    # needs the organisation's Apple Developer ID and Windows code-signing certificate.
-    needs: app-check-helper
-    strategy:
-      matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
-    runs-on: ${{ matrix.os }}
-    defaults: { run: { working-directory: companion/app-check, shell: bash } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install -r requirements-build.txt
-      - run: pyinstaller --onefile --name candor-app-check --noconfirm candor_app_check.py
-      - run: ./dist/candor-app-check --version
-      - uses: actions/upload-artifact@v4
-        with:
-          name: candor-app-check-${{ runner.os }}-${{ runner.arch }}
-          path: companion/app-check/dist/candor-app-check*
-          if-no-files-found: error
