@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import secrets
 import uuid
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException, status
-from sqlalchemy import event, select
+from sqlalchemy import event, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -59,7 +60,7 @@ PRE_START = frozenset(
     }
 )
 RUNNING = frozenset({S.ACTIVE, S.INTERRUPTED})
-ENDED = frozenset({S.SUBMITTED, S.EXPIRED, S.COMPLETED, S.WITHDRAWN, S.REVOKED})
+ENDED = frozenset({S.SUBMITTED, S.EXPIRED, S.COMPLETED, S.WITHDRAWN, S.REVOKED, S.TERMINATED})
 # Steps after the agreement, in order. Steps an exam does not use are skipped.
 ONBOARDING = (S.AWAITING_AUTHORIZATION, S.IDENTITY, S.DEVICE_CHECK, S.SCREEN_SHARE, S.READY)
 
@@ -99,14 +100,20 @@ ALLOWED: dict[ExamState, frozenset[ExamState]] = {
             S.REVOKED,
         }
     ),
-    S.ACTIVE: frozenset({S.INTERRUPTED, S.SUBMITTED, S.EXPIRED, S.WITHDRAWN, S.REVOKED}),
-    S.INTERRUPTED: frozenset({S.ACTIVE, S.SUBMITTED, S.EXPIRED, S.WITHDRAWN, S.REVOKED}),
+    S.ACTIVE: frozenset(
+        {S.INTERRUPTED, S.SUBMITTED, S.EXPIRED, S.WITHDRAWN, S.REVOKED, S.TERMINATED}
+    ),
+    S.INTERRUPTED: frozenset(
+        {S.ACTIVE, S.SUBMITTED, S.EXPIRED, S.WITHDRAWN, S.REVOKED, S.TERMINATED}
+    ),
     S.SUBMITTED: frozenset({S.COMPLETED}),
     S.EXPIRED: frozenset({S.COMPLETED}),
     S.DECLINED: frozenset({S.AWAITING_CONSENT, *_MID, S.EXPIRED, S.REVOKED}),
     S.WITHDRAWN: frozenset({S.AWAITING_CONSENT, *_MID, S.EXPIRED, S.REVOKED}),
     S.COMPLETED: frozenset(),
     S.REVOKED: frozenset(),
+    # Ended by the 10-second return rule. Final: a new sitting is a separate sitting.
+    S.TERMINATED: frozenset(),
 }
 
 _STATUS: dict[ExamState, InterviewStatus] = {
@@ -119,6 +126,7 @@ _STATUS: dict[ExamState, InterviewStatus] = {
     S.EXPIRED: InterviewStatus.COMPLETED,
     S.COMPLETED: InterviewStatus.COMPLETED,
     S.REVOKED: InterviewStatus.CANCELLED,
+    S.TERMINATED: InterviewStatus.COMPLETED,
 }
 
 
@@ -309,6 +317,22 @@ def assign(db: Session, exam: Exam, cand: Candidate, actor: User) -> tuple[ExamS
     )
     if existing is not None:
         return existing, False
+    es = _new_sitting(db, exam, cand, actor)
+    audit.record(
+        db,
+        org_id=exam.org_id,
+        actor_type=ActorType.USER,
+        actor_id=actor.id,
+        action="exam.assigned",
+        target_type="exam_session",
+        target_id=es.id,
+        details={"exam_id": str(exam.id), "candidate_id": str(cand.id)},
+    )
+    notify(db, es)
+    return es, True
+
+
+def _new_sitting(db: Session, exam: Exam, cand: Candidate, actor: User) -> ExamSession:
     now = utcnow()
     iv = Interview(
         org_id=exam.org_id,
@@ -328,18 +352,75 @@ def assign(db: Session, exam: Exam, cand: Candidate, actor: User) -> tuple[ExamS
     es = ExamSession(interview_id=iv.id, exam_id=exam.id, org_id=exam.org_id, code=_code())
     db.add(es)
     db.flush()
+    return es
+
+
+def request_resit(db: Session, es: ExamSession, note: str) -> None:
+    """The candidate asks for a new sitting after the return rule ended theirs. Asking
+    decides nothing: HR sees the request on the board."""
+    if es.state != S.TERMINATED:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "a new sitting can be asked for only after this exam ended"
+        )
+    if es.resit_session_id is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "the hiring team already gave a new sitting")
+    if es.resit_requested_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "you have already asked for a new sitting")
+    es.resit_requested_at = utcnow()
+    es.resit_note = note.strip() or None
+    record_event(db, es, "resit_requested")
+    notify(db, es)
+
+
+def grant_resit(db: Session, es: ExamSession, actor: User, reason: str) -> ExamSession:
+    """HR gives a candidate whose sitting the return rule ended a new, separate sitting. The
+    ended sitting and its record stay as they are. Audited with the reason."""
+    if es.state != S.TERMINATED:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "a new sitting can be given only for a sitting ended by the 10-second return rule",
+        )
+    if es.resit_session_id is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "a new sitting was already given")
+    exam = exam_of(db, es)
+    if exam.archived_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam is archived")
+    if exam.closes_at is not None and as_utc(exam.closes_at) <= utcnow():
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam has closed")
+    iv = db.get(Interview, es.interview_id)
+    if iv is None or iv.candidate.erased_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this candidate's record was erased")
+    new = _new_sitting(db, exam, iv.candidate, actor)
+    new.resit_of_id = es.id
+    db.flush()
+    # Two examiners pressing at once give one new sitting: only one claim succeeds, and the
+    # other request is rolled back with its sitting.
+    claimed = cast(
+        "CursorResult[Any]",
+        db.execute(
+            update(ExamSession)
+            .where(ExamSession.id == es.id, ExamSession.resit_session_id.is_(None))
+            .values(resit_session_id=new.id)
+            .execution_options(synchronize_session=False)
+        ),
+    )
+    db.refresh(es)
+    if claimed.rowcount != 1:
+        raise HTTPException(status.HTTP_409_CONFLICT, "a new sitting was already given")
+    record_event(db, es, "resit_given")
     audit.record(
         db,
-        org_id=exam.org_id,
+        org_id=es.org_id,
         actor_type=ActorType.USER,
         actor_id=actor.id,
-        action="exam.assigned",
+        action="exam.resit_given",
         target_type="exam_session",
         target_id=es.id,
-        details={"exam_id": str(exam.id), "candidate_id": str(cand.id)},
+        details={"new_session_id": str(new.id), "reason": reason},
     )
     notify(db, es)
-    return es, True
+    notify(db, new)
+    return new
 
 
 def sync_safeguards(db: Session, exam: Exam) -> int:
@@ -391,7 +472,7 @@ def on_viewed(db: Session, es: ExamSession) -> None:
 def on_consent(db: Session, iv: Interview, action: ConsentAction) -> None:
     """Called after a consent record is written for an exam sitting."""
     es = session_for(db, iv.id)
-    if es is None or es.state in (S.COMPLETED, S.REVOKED, S.SUBMITTED, S.EXPIRED):
+    if es is None or es.state in (S.COMPLETED, S.REVOKED, S.SUBMITTED, S.EXPIRED, S.TERMINATED):
         return
     if action == ConsentAction.DECLINED:
         if es.state in PRE_START:
@@ -403,6 +484,8 @@ def on_consent(db: Session, iv: Interview, action: ConsentAction) -> None:
             # they stand and nothing more is recorded.
             es.ended_at = utcnow()
             es.paused_at = None
+            es.away_since = None
+            es.away_reason = None
         if es.state != S.WITHDRAWN:
             transition(db, es, S.WITHDRAWN)
             notify(db, es, "exam_ended", reason="withdrawn")
@@ -478,8 +561,8 @@ def approve(db: Session, token: str) -> ExamSession:
 
 def device_ready(sg: Safeguards, results: dict[str, Any]) -> tuple[bool, list[str]]:
     """Whether the candidate's device can take this exam, and what is missing. Only what
-    the exam's safeguards need is required: no camera when nothing uses one, never a
-    microphone."""
+    the exam's safeguards need is required: no camera when nothing uses one, and a
+    microphone only for the live exam room."""
     missing: list[str] = []
     browser = results.get("browser") or {}
     if (results.get("network") or {}).get("status") == "offline":
@@ -490,9 +573,11 @@ def device_ready(sg: Safeguards, results: dict[str, Any]) -> tuple[bool, list[st
         missing.append("fullscreen")
     if sg.screen_share and not browser.get("display_capture"):
         missing.append("screen_share")
-    needs_camera = sg.camera_evidence != "none"
+    needs_camera = sg.camera_evidence != "none" or sg.group_room
     if needs_camera and (results.get("camera") or {}).get("status") != "ok":
         missing.append("camera")
+    if sg.group_room and (results.get("microphone") or {}).get("status") != "ok":
+        missing.append("microphone")
     return (not missing, missing)
 
 
@@ -554,7 +639,7 @@ def allow_exception(
 
 
 def revoke(db: Session, es: ExamSession, user: User, reason: str) -> None:
-    if es.state in (S.COMPLETED, S.REVOKED):
+    if es.state in (S.COMPLETED, S.REVOKED, S.TERMINATED):
         raise HTTPException(status.HTTP_409_CONFLICT, "this sitting is already closed")
     now = utcnow()
     for inv in db.scalars(
@@ -568,6 +653,8 @@ def revoke(db: Session, es: ExamSession, user: User, reason: str) -> None:
         raise HTTPException(status.HTTP_409_CONFLICT, "this sitting is being marked")
     es.ended_at = es.ended_at or now
     es.paused_at = None
+    es.away_since = None
+    es.away_reason = None
     transition(db, es, S.REVOKED, actor_type=ActorType.USER, actor_id=user.id, reason=reason)
     if was_running:
         notify(db, es, "exam_ended", reason="revoked")

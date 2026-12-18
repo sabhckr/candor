@@ -169,6 +169,22 @@ class ExamSession(Base):
     connection_lost: Mapped[bool] = mapped_column(Boolean, default=False)
     # Required checks HR allowed to be skipped: {"device_check": "<exception id>"}.
     exceptions: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # The 10-second return rule: when the candidate left the exam and how (full screen,
+    # hidden, focus, screen share, camera, microphone). Cleared when they come back in time.
+    away_since: Mapped[datetime | None] = mapped_column(nullable=True)
+    away_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Why the sitting was ended by the rule: {"reason", "left_at", "ended_at"}.
+    termination: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # The candidate asked for a new sitting; HR decides.
+    resit_requested_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    resit_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # A new sitting HR gave in place of this one, and the sitting this one replaces.
+    resit_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("exam_sessions.id"), nullable=True
+    )
+    resit_of_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("exam_sessions.id"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
 
 

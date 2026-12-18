@@ -30,10 +30,14 @@ CHIPS: dict[str, str] = {
     "withdrawn": "Agreement withdrawn",
     "revoked": "Revoked",
     "not_started": "Not started in time",
+    "away": "Away: 10-second countdown",
+    "left_exam": "Ended: left the exam",
 }
 CHIP_HELP = {
     "warning": "A recent event worth a look. It is not proof of anything.",
     "interrupted": "Paused or disconnected.",
+    "away": "Left the exam window; the questions are hidden until they return.",
+    "left_exam": "Ended by the 10-second return rule. People decide what happens next.",
 }
 WARNING_WINDOW = timedelta(seconds=90)
 
@@ -52,6 +56,8 @@ def chip(es: ExamSession, last_notable_at: datetime | None, now: datetime) -> st
         return "screen_sharing"
     if st == S.READY:
         return "ready"
+    if st == S.ACTIVE and es.away_since is not None:
+        return "away"
     if st == S.INTERRUPTED or (st == S.ACTIVE and es.connection_lost):
         return "interrupted"
     if st == S.ACTIVE:
@@ -64,6 +70,8 @@ def chip(es: ExamSession, last_notable_at: datetime | None, now: datetime) -> st
         return "withdrawn"
     if st == S.REVOKED:
         return "revoked"
+    if st == S.TERMINATED:
+        return "left_exam"
     if st == S.EXPIRED and es.started_at is None:
         return "not_started"
     return "completed"
@@ -104,6 +112,17 @@ STATE_LABELS: dict[str, str] = {
     "declined": "Declined the conditions",
     "withdrawn": "Withdrew agreement",
     "revoked": "Revoked by the hiring team",
+    "terminated": "Exam ended by the 10-second return rule; answers so far were kept",
+}
+
+# How the candidate left the exam, for the return-rule events.
+AWAY_WORDS: dict[str, str] = {
+    "fullscreen": "left full screen",
+    "hidden": "the exam was hidden or minimised",
+    "focus": "another window was in front",
+    "screen_share": "screen sharing stopped",
+    "camera": "the camera stopped",
+    "microphone": "the microphone stopped",
 }
 
 # One template per event type. `{dur}`, `{q}` and `{times}` are filled from the details.
@@ -141,6 +160,13 @@ EVENT_LABELS: dict[str, str] = {
     "exception_allowed": "Exception allowed by the hiring team",
     "continue_allowed": "Examiner allowed the exam to continue",
     "time_added": "Examiner added time",
+    "left_exam": "Left the exam: {why}; 10-second countdown started",
+    "returned_to_exam": "Back in the exam; away{dur}",
+    "screen_share_restarted": "Screen sharing started again",
+    "room_connected": "Joined the live exam room",
+    "room_disconnected": "Lost the connection to the live exam room",
+    "resit_requested": "Asked the hiring team for a new sitting",
+    "resit_given": "The hiring team gave a new sitting",
 }
 ORDINARY_REASONS = (
     "Ordinary reasons include a notification, a system dialog, an accidental key press or an "
@@ -152,18 +178,30 @@ def label(ev: SessionEvent) -> str:
     d = ev.details or {}
     if ev.type == "state_changed":
         return STATE_LABELS.get(str(d.get("to")), "Status changed")
+    if ev.type == "screen_share_stopped" and d.get("paused") is False:
+        return "Screen sharing stopped"
     tpl = EVENT_LABELS.get(ev.type)
     if tpl is None:
         return ev.type.replace("_", " ").capitalize()
     dur = _dur(d.get("duration_ms", d.get("paused_ms")))
-    return tpl.format(q=_q(d), dur=dur, times=_times(d))
+    why = AWAY_WORDS.get(str(d.get("reason")), "the exam was not in front")
+    return tpl.format(q=_q(d), dur=dur, times=_times(d), why=why)
 
 
 def all_strings() -> list[str]:
     """Everything this module can show, with sample details filled in (for the wording test)."""
     sample = {"position": 6, "duration_ms": 42_000, "paused_ms": 61_000, "count": 3}
     filled = [
-        t.format(q=_q(sample), dur=_dur(sample["duration_ms"]), times=_times(sample))
+        t.format(q=_q(sample), dur=_dur(sample["duration_ms"]), times=_times(sample), why=why)
         for t in EVENT_LABELS.values()
+        for why in AWAY_WORDS.values()
     ]
-    return [*CHIPS.values(), *CHIP_HELP.values(), *STATE_LABELS.values(), *filled, ORDINARY_REASONS]
+    return [
+        *CHIPS.values(),
+        *CHIP_HELP.values(),
+        *STATE_LABELS.values(),
+        *filled,
+        *AWAY_WORDS.values(),
+        "Screen sharing stopped",
+        ORDINARY_REASONS,
+    ]

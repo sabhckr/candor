@@ -49,14 +49,18 @@ from app.schemas.exams import (
     AnswerIn,
     ApprovalInfoOut,
     ApprovalResultOut,
+    AwayIn,
+    BackIn,
     ClientEventsIn,
     ExamDeviceCheckIn,
     ExamPortalOut,
     PaperOut,
+    ResitRequestIn,
+    RoomTokenOut,
     ScreenIn,
     TokenIn,
 )
-from app.services import evidence, exam_runtime
+from app.services import evidence, exam_runtime, livekit
 from app.services import exam_sessions as sessions
 from app.services.email import latest_email
 from app.services.exam_sessions import ENDED, RUNNING, ApprovalError, S
@@ -104,6 +108,7 @@ def _portal(db: Session, iv: Interview, es: ExamSession) -> ExamPortalOut:
             S.EXPIRED: "time_up" if started else "not_started",
             S.WITHDRAWN: "withdrawn",
             S.REVOKED: "revoked",
+            S.TERMINATED: "left_exam",
         }[es.state]
     return ExamPortalOut(
         state=str(es.state),
@@ -127,6 +132,10 @@ def _portal(db: Session, iv: Interview, es: ExamSession) -> ExamPortalOut:
         received=started and es.state in (S.SUBMITTED, S.EXPIRED, S.COMPLETED),
         ended_reason=reason,
         ice_servers=s.ice_servers if sg.screen_share and es.state in RUNNING else [],
+        exit_grace_seconds=s.exam_exit_grace_seconds,
+        termination=es.termination if es.state == S.TERMINATED else None,
+        resit_requested_at=es.resit_requested_at,
+        resit_given=es.resit_session_id is not None,
     )
 
 
@@ -330,7 +339,14 @@ def screen_shared(
         raise HTTPException(status.HTTP_409_CONFLICT, "this exam does not use screen sharing")
     sessions.require_agreement(db, iv)
     exam_runtime.enforce(db, es)
-    if es.state not in (S.SCREEN_SHARE, S.INTERRUPTED):
+    # Under the 10-second return rule a stopped share does not pause the exam: the candidate
+    # shares again while the countdown runs.
+    restarting = (
+        es.state == S.ACTIVE
+        and exam_runtime.exit_rule_on(iv)
+        and exam_runtime.screen_stopped_now(db, es)
+    )
+    if es.state not in (S.SCREEN_SHARE, S.INTERRUPTED) and not restarting:
         db.commit()
         raise HTTPException(status.HTTP_409_CONFLICT, "this exam is not waiting for a screen")
     if body.surface in ("window", "browser"):
@@ -344,6 +360,9 @@ def screen_shared(
     if es.state == S.SCREEN_SHARE:
         sessions.record_event(db, es, "screen_share_started", {"surface": body.surface})
         sessions.advance(db, es)
+    elif restarting:
+        sessions.record_event(db, es, "screen_share_restarted", {"surface": body.surface})
+        sessions.notify(db, es)
     else:
         exam_runtime.resume(db, es, surface=body.surface)
     db.commit()
@@ -356,7 +375,11 @@ def screen_stopped(
 ) -> ExamPortalOut:
     iv, es = _sitting(sess, db)
     exam_runtime.enforce(db, es)
-    if es.state == S.ACTIVE:
+    if es.state == S.ACTIVE and exam_runtime.exit_rule_on(iv):
+        if not exam_runtime.screen_stopped_now(db, es):
+            sessions.record_event(db, es, "screen_share_stopped", {"paused": False})
+        exam_runtime.mark_away(db, es, "screen_share")
+    elif es.state == S.ACTIVE:
         exam_runtime.pause(db, es, "screen_share")
     elif es.state == S.READY and sessions.scope_on(iv, "exam_screen_share"):
         sessions.record_event(db, es, "screen_share_stopped")
@@ -396,7 +419,7 @@ def paper(
     exam is paused the questions are withheld."""
     _iv, es = _sitting(sess, db)
     exam_runtime.require_running(db, es)
-    if es.state == S.INTERRUPTED:
+    if es.state == S.INTERRUPTED or es.away_since is not None:
         return PaperOut(questions=[], answers={}, clock=_jsonable(exam_runtime.clock(es)))
     return _paper(db, es)
 
@@ -431,6 +454,95 @@ def ingest_events(
             stored += 1
     db.commit()
     return {"stored": stored}
+
+
+# ------------------------------------------------------------------ the 10-second return rule
+
+
+def _require_rule(iv: Interview) -> None:
+    if not exam_runtime.exit_rule_on(iv):
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam does not use the return rule")
+
+
+def _clock_reply(es: ExamSession) -> dict[str, Any]:
+    if es.state not in RUNNING:
+        return {"state": str(es.state), "clock": None}
+    return {"state": str(es.state), "clock": _jsonable(exam_runtime.clock(es))}
+
+
+@router.post("/candidate/exam/away")
+def left_exam(
+    body: AwayIn,
+    sess: CandidateSession = Depends(get_candidate_session),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """The candidate's page reports, at once, that the exam is no longer in front: full
+    screen left, page hidden, focus lost, or a shared screen, camera or microphone stopped.
+    The questions are hidden and the server's countdown starts."""
+    iv, es = _sitting(sess, db)
+    _require_rule(iv)
+    _limit("away", es.id, 120)
+    exam_runtime.require_running(db, es)
+    exam_runtime.mark_away(
+        db, es, body.reason, client_event_id=body.event_id, client_at=body.client_at
+    )
+    db.commit()
+    return _clock_reply(es)
+
+
+@router.post("/candidate/exam/back")
+def returned(
+    body: BackIn,
+    sess: CandidateSession = Depends(get_candidate_session),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """The candidate is back in the exam. In time, the questions return; too late, the
+    sitting has already ended and the reply says so."""
+    iv, es = _sitting(sess, db)
+    _require_rule(iv)
+    _limit("back", es.id, 120)
+    exam_runtime.enforce(db, es)
+    if es.state in RUNNING:
+        exam_runtime.mark_back(db, es, client_event_id=body.event_id)
+    db.commit()
+    return _clock_reply(es)
+
+
+@router.post("/candidate/exam/resit-request", response_model=ExamPortalOut)
+def resit_request(
+    body: ResitRequestIn,
+    sess: CandidateSession = Depends(get_candidate_session),
+    db: Session = Depends(get_db),
+) -> ExamPortalOut:
+    """Ask the hiring team for a new sitting after the return rule ended this one."""
+    iv, es = _sitting(sess, db)
+    _limit("resit-request", es.id, 5, 3600)
+    sessions.request_resit(db, es, body.note)
+    db.commit()
+    return _portal(db, iv, es)
+
+
+# ------------------------------------------------------------------ the live exam room
+
+
+@router.post("/candidate/exam/room-token", response_model=RoomTokenOut)
+def room_token(
+    sess: CandidateSession = Depends(get_candidate_session), db: Session = Depends(get_db)
+) -> RoomTokenOut:
+    """A short-lived token to send camera, microphone and screen to the live exam room. The
+    token allows publishing only: the candidate receives nothing from the room."""
+    iv, es = _sitting(sess, db)
+    if not sessions.scope_on(iv, "exam_group_room"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam does not use the live room")
+    sessions.require_agreement(db, iv)
+    _limit("room-token", es.id, 30)
+    exam_runtime.require_running(db, es)
+    if not livekit.configured():
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "the live exam room is not available right now"
+        )
+    url = get_settings().livekit_url or ""
+    return RoomTokenOut(url=url, token=livekit.candidate_token(es.exam_id, es.id))
 
 
 @router.post("/candidate/exam/heartbeat")

@@ -141,6 +141,9 @@ def clock(es: ExamSession, now: datetime | None = None) -> dict[str, Any]:
     if es.paused_at is not None:
         paused_ms = max(0, int((now - as_utc(es.paused_at)).total_seconds() * 1000))
     left = max(0, _allowance_left_ms(es) - paused_ms)
+    away_until = None
+    if es.away_since is not None:
+        away_until = as_utc(es.away_since) + timedelta(seconds=_grace_s())
     return {
         "server_now": now,
         "started_at": es.started_at,
@@ -150,6 +153,12 @@ def clock(es: ExamSession, now: datetime | None = None) -> dict[str, Any]:
         "pause_allowance_left_ms": left,
         # The allowance ran out during this pause: an examiner must allow continuing.
         "needs_examiner": es.paused_at is not None and left == 0 and not es.continue_allowed,
+        # The 10-second return rule: set while the candidate is away from the exam.
+        "away_reason": es.away_reason if es.away_since is not None else None,
+        "away_until": away_until,
+        "away_remaining_ms": None
+        if away_until is None
+        else max(0, int((away_until - now).total_seconds() * 1000)),
     }
 
 
@@ -158,8 +167,16 @@ def enforce(db: Session, es: ExamSession, now: datetime | None = None) -> bool:
     late sweep can never let a late answer in. Returns whether it ended it."""
     if es.state not in RUNNING:
         return False
+    now = now or utcnow()
     deadline = effective_deadline(es, now)
-    if deadline is None or (now or utcnow()) < deadline:
+    if es.away_since is not None:
+        away_end = as_utc(es.away_since) + timedelta(seconds=_grace_s())
+        enforce_at = away_end + timedelta(seconds=get_settings().exam_exit_network_slack_seconds)
+        # Whichever came first decides: the exam's own end, or the end of the 10 seconds.
+        if now >= enforce_at and (deadline is None or away_end < deadline):
+            terminate(db, es, away_end)
+            return True
+    if deadline is None or now < deadline:
         return False
     finish(db, es, S.EXPIRED)
     return True
@@ -278,6 +295,10 @@ def save_answer(
 ) -> None:
     if es.state != S.ACTIVE:
         raise HTTPException(status.HTTP_409_CONFLICT, "this exam is paused or has ended")
+    if es.away_since is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "the questions are hidden until you return to the exam"
+        )
     served = es.served or []
     if not 0 <= position < len(served):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown question")
@@ -335,6 +356,8 @@ CLIENT_EVENTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "shortcut_blocked": ("exam_copy_block", ("count",)),
     "camera_interrupted": ("exam_snapshots", ()),
     "camera_restored": ("exam_snapshots", ("duration_ms",)),
+    "room_connected": ("exam_group_room", ()),
+    "room_disconnected": ("exam_group_room", ()),
 }
 
 
@@ -380,6 +403,8 @@ WORTH_A_LOOK = frozenset(
         "shortcut_blocked",
         "camera_interrupted",
         "connection_lost",
+        "left_exam",
+        "room_disconnected",
     }
 )
 
@@ -392,12 +417,150 @@ def heartbeat(db: Session, es: ExamSession) -> None:
         notify(db, es)
 
 
+# ------------------------------------------------------------------ the 10-second return rule
+
+AWAY_REASONS = ("fullscreen", "hidden", "focus", "screen_share", "camera", "microphone")
+
+
+def _grace_s() -> int:
+    return get_settings().exam_exit_grace_seconds
+
+
+def exit_rule_on(iv: Interview) -> bool:
+    return sessions.scope_on(iv, "exam_exit_rule")
+
+
+def screen_stopped_now(db: Session, es: ExamSession) -> bool:
+    """Whether the sitting's last screen-share event says sharing is stopped."""
+    # A refused share (a window instead of the screen) changes nothing: it is not counted.
+    last = db.scalar(
+        select(SessionEvent.type)
+        .where(
+            SessionEvent.session_id == es.id,
+            SessionEvent.type.in_(
+                [
+                    "screen_share_started",
+                    "screen_share_stopped",
+                    "screen_share_resumed",
+                    "screen_share_restarted",
+                ]
+            ),
+        )
+        .order_by(SessionEvent.id.desc())
+        .limit(1)
+    )
+    return last == "screen_share_stopped"
+
+
+def mark_away(
+    db: Session,
+    es: ExamSession,
+    reason: str,
+    *,
+    client_event_id: str | None = None,
+    client_at: datetime | None = None,
+) -> None:
+    """The candidate left the exam. The questions are hidden and the countdown starts on
+    the server's clock. Leaving again while already away does not restart it."""
+    if reason not in AWAY_REASONS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown reason")
+    if es.state != S.ACTIVE or es.away_since is not None:
+        return
+    # One statement claims the start of the countdown, so two reports at once (full screen
+    # and focus leave together) start it once, at the first.
+    claimed = cast(
+        "CursorResult[Any]",
+        db.execute(
+            update(ExamSession)
+            .where(
+                ExamSession.id == es.id,
+                ExamSession.state == S.ACTIVE,
+                ExamSession.ended_at.is_(None),
+                ExamSession.away_since.is_(None),
+            )
+            .values(away_since=utcnow(), away_reason=reason)
+            .execution_options(synchronize_session=False)
+        ),
+    )
+    db.refresh(es)
+    if claimed.rowcount != 1:
+        return
+    record_event(
+        db,
+        es,
+        "left_exam",
+        {"reason": reason, "grace_s": _grace_s()},
+        client_event_id=client_event_id,
+        client_at=client_at,
+    )
+    notify(db, es, "exam_clock_changed")
+
+
+def mark_back(db: Session, es: ExamSession, *, client_event_id: str | None = None) -> None:
+    """The candidate is back in the exam in time: the questions return. Refused while the
+    screen share the exam needs is still stopped, and too late once the time is up."""
+    if es.state != S.ACTIVE or es.away_since is None:
+        return
+    if enforce(db, es):
+        return
+    if screen_stopped_now(db, es):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "share your entire screen again to return to the exam"
+        )
+    since, reason = es.away_since, es.away_reason
+    away_ms = max(0, int((utcnow() - as_utc(since)).total_seconds() * 1000))
+    # Succeeds only if the sitting is still running and still away since the same moment:
+    # if the sweep ended it a moment earlier, the return comes too late and changes nothing.
+    claimed = cast(
+        "CursorResult[Any]",
+        db.execute(
+            update(ExamSession)
+            .where(
+                ExamSession.id == es.id,
+                ExamSession.state == S.ACTIVE,
+                ExamSession.ended_at.is_(None),
+                ExamSession.away_since == since,
+            )
+            .values(away_since=None, away_reason=None)
+            .execution_options(synchronize_session=False)
+        ),
+    )
+    db.refresh(es)
+    if claimed.rowcount != 1:
+        return
+    record_event(
+        db,
+        es,
+        "returned_to_exam",
+        {"reason": reason, "duration_ms": away_ms},
+        client_event_id=client_event_id,
+    )
+    notify(db, es, "exam_clock_changed")
+
+
+def terminate(db: Session, es: ExamSession, away_end: datetime) -> None:
+    """End the sitting by the return rule, keeping why and when for the candidate and HR."""
+    if es.away_since is None:
+        return
+    termination = {
+        "reason": es.away_reason or "unknown",
+        "left_at": as_utc(es.away_since).isoformat(),
+        "ended_at": as_utc(away_end).isoformat(),
+        "grace_s": _grace_s(),
+    }
+    finish(db, es, S.TERMINATED, termination)
+
+
 # ------------------------------------------------------------------ the end
 
 
-def finish(db: Session, es: ExamSession, how: ExamState) -> None:
-    """Submit or expire a running sitting, mark it and complete it. From this moment the
-    server accepts no more answers, events, heartbeats or snapshots for it."""
+def finish(
+    db: Session, es: ExamSession, how: ExamState, termination: dict[str, Any] | None = None
+) -> None:
+    """Submit, expire or (by the return rule) terminate a running sitting, and mark it.
+    From this moment the server accepts no more answers, events, heartbeats or snapshots
+    for it. A terminated sitting keeps its own final state, so it is never mistaken for one
+    that was handed in; its answers so far are marked like any other."""
     if es.state not in RUNNING:
         return
     now = utcnow()
@@ -411,12 +574,18 @@ def finish(db: Session, es: ExamSession, how: ExamState) -> None:
                 ExamSession.id == es.id,
                 ExamSession.state.in_(list(RUNNING)),
                 ExamSession.ended_at.is_(None),
+                # The return rule ends a sitting only if the candidate is still away since
+                # the moment the countdown started; a return that won the race keeps it.
+                *([ExamSession.away_since == es.away_since] if how == S.TERMINATED else []),
             )
             .values(
                 ended_at=now,
                 submitted_at=now if how == S.SUBMITTED else None,
                 paused_at=None,
                 pause_reason=None,
+                away_since=None,
+                away_reason=None,
+                termination=termination,
             )
             .execution_options(synchronize_session=False)
         ),
@@ -425,6 +594,12 @@ def finish(db: Session, es: ExamSession, how: ExamState) -> None:
     if claimed.rowcount != 1:
         return
     actor = ActorType.CANDIDATE if how == S.SUBMITTED else ActorType.SYSTEM
+    if how == S.TERMINATED:
+        why = (termination or {}).get("reason", "")
+        transition(db, es, how, actor_type=actor, reason=f"return rule: {why}")
+        mark(db, es)
+        notify(db, es, "exam_ended", reason="left_exam")
+        return
     transition(db, es, how, actor_type=actor)
     mark(db, es)
     transition(db, es, S.COMPLETED, actor_type=ActorType.SYSTEM)
