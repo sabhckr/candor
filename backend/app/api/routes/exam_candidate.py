@@ -132,7 +132,7 @@ def _portal(db: Session, iv: Interview, es: ExamSession) -> ExamPortalOut:
         received=started and es.state in (S.SUBMITTED, S.EXPIRED, S.COMPLETED),
         ended_reason=reason,
         ice_servers=s.ice_servers if sg.screen_share and es.state in RUNNING else [],
-        exit_grace_seconds=s.exam_exit_grace_seconds,
+        exit_grace_seconds=exam_runtime.EXIT_GRACE_SECONDS,
         termination=es.termination if es.state == S.TERMINATED else None,
         resit_requested_at=es.resit_requested_at,
         resit_given=es.resit_session_id is not None,
@@ -594,7 +594,12 @@ def submit(
         if es.state not in RUNNING:
             db.commit()
             raise HTTPException(status.HTTP_409_CONFLICT, "this exam is not running")
-        exam_runtime.finish(db, es, S.SUBMITTED)
+        if exam_runtime.away_expired(es):
+            # The 10 seconds are over: the network slack is for a late return to arrive,
+            # not a way to hand in instead.
+            exam_runtime.terminate(db, es, exam_runtime.away_end(es))
+        else:
+            exam_runtime.finish(db, es, S.SUBMITTED)
     db.commit()
     return _portal(db, iv, es)
 

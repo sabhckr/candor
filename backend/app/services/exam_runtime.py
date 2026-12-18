@@ -28,6 +28,7 @@ from app.models import (
 )
 from app.models.enums import ActorType, ExamState, QuestionSelection
 from app.services import exam_sessions as sessions
+from app.services import livekit
 from app.services.exam_sessions import RUNNING, S, notify, record_event, transition
 
 # ------------------------------------------------------------------ the paper
@@ -172,10 +173,11 @@ def enforce(db: Session, es: ExamSession, now: datetime | None = None) -> bool:
     if es.away_since is not None:
         away_end = as_utc(es.away_since) + timedelta(seconds=_grace_s())
         enforce_at = away_end + timedelta(seconds=get_settings().exam_exit_network_slack_seconds)
-        # Whichever came first decides: the exam's own end, or the end of the 10 seconds.
-        if now >= enforce_at and (deadline is None or away_end < deadline):
+        # Whichever came first decides: the exam's own end, or the end of the 10 seconds
+        # (with the network slack, so the outcome does not depend on when the sweep runs).
+        if now >= enforce_at and (deadline is None or enforce_at <= deadline):
             terminate(db, es, away_end)
-            return True
+            return es.state not in RUNNING
     if deadline is None or now < deadline:
         return False
     finish(db, es, S.EXPIRED)
@@ -422,8 +424,19 @@ def heartbeat(db: Session, es: ExamSession) -> None:
 AWAY_REASONS = ("fullscreen", "hidden", "focus", "screen_share", "camera", "microphone")
 
 
+# The agreement promises 10 seconds, word for word, so this is not a setting.
+EXIT_GRACE_SECONDS = 10
+
+
 def _grace_s() -> int:
-    return get_settings().exam_exit_grace_seconds
+    return EXIT_GRACE_SECONDS
+
+
+def away_expired(es: ExamSession, now: datetime | None = None) -> bool:
+    """The candidate has been away for the whole 10 seconds (network slack aside)."""
+    if es.away_since is None:
+        return False
+    return (now or utcnow()) >= as_utc(es.away_since) + timedelta(seconds=_grace_s())
 
 
 def exit_rule_on(iv: Interview) -> bool:
@@ -485,12 +498,13 @@ def mark_away(
     db.refresh(es)
     if claimed.rowcount != 1:
         return
+    # The state change above already happened once, so the event is always written, under
+    # a server id: a reused client id must not hide a leave from the record.
     record_event(
         db,
         es,
         "left_exam",
-        {"reason": reason, "grace_s": _grace_s()},
-        client_event_id=client_event_id,
+        {"reason": reason, "grace_s": _grace_s(), "client_event_id": client_event_id},
         client_at=client_at,
     )
     notify(db, es, "exam_clock_changed")
@@ -532,10 +546,16 @@ def mark_back(db: Session, es: ExamSession, *, client_event_id: str | None = Non
         db,
         es,
         "returned_to_exam",
-        {"reason": reason, "duration_ms": away_ms},
-        client_event_id=client_event_id,
+        {"reason": reason, "duration_ms": away_ms, "client_event_id": client_event_id},
     )
     notify(db, es, "exam_clock_changed")
+
+
+def away_end(es: ExamSession) -> datetime:
+    """When the 10 seconds ran out for the current absence (only while away)."""
+    if es.away_since is None:
+        raise ValueError("not away")
+    return as_utc(es.away_since) + timedelta(seconds=_grace_s())
 
 
 def terminate(db: Session, es: ExamSession, away_end: datetime) -> None:
@@ -593,6 +613,7 @@ def finish(
     db.refresh(es)
     if claimed.rowcount != 1:
         return
+    livekit.remove_candidate(db, es.exam_id, es.id)
     actor = ActorType.CANDIDATE if how == S.SUBMITTED else ActorType.SYSTEM
     if how == S.TERMINATED:
         why = (termination or {}).get("reason", "")

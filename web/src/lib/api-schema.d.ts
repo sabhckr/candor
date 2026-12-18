@@ -650,7 +650,8 @@ export interface paths {
         put?: never;
         /**
          * Room Focus
-         * @description An examiner opened one candidate in the live room, with sound. Audited.
+         * @description An examiner opened one candidate in the live room, or switched on their sound in the
+         *     grid. Audited, either way.
          */
         post: operations["room_focus_api_exams__exam_id__room_focus_post"];
         delete?: never;
@@ -2820,6 +2821,11 @@ export interface components {
              * Format: uuid
              */
             session_id: string;
+            /**
+             * Listen
+             * @default false
+             */
+            listen: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {

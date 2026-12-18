@@ -255,6 +255,10 @@ export function LiveRoom() {
               onOpen={() => open(t.row.session_id)}
               onListen={(on) => {
                 void lk?.startAudio();
+                // Hearing a candidate is written to the audit log, like opening one.
+                if (on) {
+                  api(`/api/exams/${id}/room/focus`, { method: "POST", body: { session_id: t.row.session_id, listen: true } }).catch(() => undefined);
+                }
                 setListening((prev) => {
                   const next = new Set(prev);
                   if (on) next.add(t.row.session_id);

@@ -658,6 +658,9 @@ def revoke(db: Session, es: ExamSession, user: User, reason: str) -> None:
     transition(db, es, S.REVOKED, actor_type=ActorType.USER, actor_id=user.id, reason=reason)
     if was_running:
         notify(db, es, "exam_ended", reason="revoked")
+        from app.services import livekit
+
+        livekit.remove_candidate(db, es.exam_id, es.id)
 
 
 @jobs.periodic("exam.sweep", 5)

@@ -453,6 +453,8 @@ class ResitIn(BaseModel):
 
 class FocusIn(BaseModel):
     session_id: uuid.UUID
+    # False: opened with sound; True: sound switched on from the grid.
+    listen: bool = False
 
 
 class PaperOut(BaseModel):

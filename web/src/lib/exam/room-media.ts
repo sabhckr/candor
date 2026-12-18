@@ -68,6 +68,11 @@ export class CandidateRoom {
     } catch {
       // Refused or no device: reported as stopped, and the page explains what to do.
     }
+    if (this.stopped) {
+      // The exam ended while the browser was still opening the devices: switch them off.
+      for (const t of tracks) t.stop();
+      return;
+    }
     for (const t of tracks) {
       if (t instanceof LocalVideoTrack) this.camera = t;
       if (t instanceof LocalAudioTrack) this.microphone = t;

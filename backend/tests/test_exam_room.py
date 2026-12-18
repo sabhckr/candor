@@ -485,3 +485,126 @@ def test_a_return_racing_the_sweep_ends_one_way_only(hr, app_client, db):
     else:
         assert es.state == ExamState.ACTIVE and es.away_since is None
         assert "returned_to_exam" in events
+
+
+# ------------------------------------------------------------------ found in review (18 Dec)
+
+
+def test_a_reused_event_id_cannot_hide_a_leave_or_a_return(hr, app_client, db):
+    _exam, s = _running(hr, app_client.app, RULE)
+    for _ in range(3):
+        assert (
+            s.post(
+                "/api/candidate/exam/away", {"reason": "focus", "event_id": "same-id-1"}
+            ).status_code
+            == 200
+        )
+        assert s.post("/api/candidate/exam/back", {"event_id": "same-id-1"}).status_code == 200
+    es = _sitting(db)
+    types = list(db.scalars(select(SessionEvent.type).where(SessionEvent.session_id == es.id)))
+    assert types.count("left_exam") == 3 and types.count("returned_to_exam") == 3
+
+
+def test_submitting_after_the_ten_seconds_ends_by_the_rule(hr, app_client, db):
+    _exam, s = _running(hr, app_client.app, RULE)
+    _away(s)
+    _age_away(db, 11)  # past the 10 seconds, inside the network slack
+    r = s.post("/api/candidate/exam/submit")
+    assert r.status_code == 200 and r.json()["state"] == "terminated"
+    assert _sitting(db).termination is not None
+
+
+def test_submitting_inside_the_ten_seconds_hands_in(hr, app_client, db):
+    _exam, s = _running(hr, app_client.app, RULE)
+    _away(s)
+    _age_away(db, 4)
+    r = s.post("/api/candidate/exam/submit")
+    assert r.status_code == 200
+    es = _sitting(db)
+    assert es.state == ExamState.COMPLETED and es.termination is None and es.away_since is None
+
+
+def test_a_deadline_inside_the_network_slack_ends_by_time_whenever_the_sweep_runs(
+    hr, app_client, db
+):
+    _exam, s = _running(hr, app_client.app, RULE)
+    _away(s)
+    es = _sitting(db)
+    es.away_since = utcnow() - timedelta(seconds=40)
+    # The 10 seconds ran out 30 s ago, the slack 27 s ago; the deadline fell 1 s into the
+    # slack. The outcome must not depend on how late the sweep happens to run.
+    es.deadline_at = es.away_since + timedelta(seconds=12)
+    db.commit()
+    exam_runtime.sweep(db)
+    db.commit()
+    es = _sitting(db)
+    assert es.state == ExamState.COMPLETED and es.termination is None
+
+
+@pytest.fixture
+def removed(monkeypatch):
+    from app.services import livekit
+
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(livekit, "_spawn", lambda room, ident: calls.append((room, ident)))
+    return calls
+
+
+def test_an_ended_sitting_is_removed_from_the_media_room(hr, app_client, livekit_on, db, removed):
+    exam, s = _running(hr, app_client.app, ROOM)
+    es = _sitting(db)
+    assert removed == []
+    _away(s)
+    _age_away(db, 30)
+    exam_runtime.sweep(db)
+    db.commit()
+    assert removed == [(f"candor-exam-{exam['id']}", f"c-{es.id}")]
+
+
+def test_submitting_and_revoking_remove_from_the_media_room(
+    hr, app_client, livekit_on, db, removed
+):
+    exam, s = _running(hr, app_client.app, ROOM)
+    es = _sitting(db)
+    assert s.post("/api/candidate/exam/submit").status_code == 200
+    assert removed == [(f"candor-exam-{exam['id']}", f"c-{es.id}")]
+
+
+def test_revoking_a_running_sitting_removes_it_from_the_media_room(
+    hr, app_client, livekit_on, db, removed
+):
+    exam, _s = _running(hr, app_client.app, ROOM)
+    es = _sitting(db)
+    r = hr.post(f"/api/exam-sittings/{es.id}/revoke", {"reason": "Wrong candidate invited"})
+    assert r.status_code < 300
+    assert removed == [(f"candor-exam-{exam['id']}", f"c-{es.id}")]
+
+
+def test_removal_is_not_sent_when_the_change_rolls_back(hr, app_client, livekit_on, db, removed):
+    from app.services import livekit
+
+    exam, _s = _running(hr, app_client.app, ROOM)
+    es = _sitting(db)
+    livekit.remove_candidate(db, es.exam_id, es.id)
+    db.rollback()
+    assert removed == []
+
+
+def test_switching_on_sound_in_the_grid_is_audited(hr, app_client, livekit_on, db):
+    exam, _s = _running(hr, app_client.app, ROOM)
+    es = _sitting(db)
+    r = hr.post(f"/api/exams/{exam['id']}/room/focus", {"session_id": str(es.id), "listen": True})
+    assert r.status_code == 204
+    db.rollback()
+    assert db.scalar(
+        select(AuditEvent).where(
+            AuditEvent.action == "exam.room_candidate_heard", AuditEvent.target_id == str(es.id)
+        )
+    )
+
+
+def test_the_grace_period_is_the_ten_seconds_the_agreement_states():
+    from app.services.notice import NOTICE_BODY
+
+    assert exam_runtime.EXIT_GRACE_SECONDS == 10
+    assert "10 seconds" in json.dumps(NOTICE_BODY)

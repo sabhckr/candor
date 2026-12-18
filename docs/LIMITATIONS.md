@@ -139,13 +139,21 @@ the candidate, and HR can give a new sitting.
   **not verified**: they depend on the media server plan and the examiner's connection.
 - Nothing is recorded. The room is live only; snapshots remain the stored evidence.
 - Sound: examiners hear only the candidate they opened, or the ones they choose to listen
-  to, so a room of many microphones is not played at once.
+  to, so a room of many microphones is not played at once. Opening a candidate and
+  switching on their sound are audited; the media server would deliver any microphone to
+  an examiner's page, so the audit relies on Candor's own page reporting it.
+- Candidates' browsers are told by the media server who else is connected: a count and
+  opaque sitting ids, never a name or any media.
+- When a sitting ends (handed in, time up, ended by the return rule or revoked), the server
+  removes the candidate from the room. An examiner whose access is taken away stays
+  connected until they leave the page (the media server renews a connected participant's
+  token); new joins are refused at once.
 
 ### 10-second return rule
 - When the exam page goes into the background, leaves full screen, loses focus, or the
   screen share, camera or microphone stops, the questions are hidden and a countdown
-  starts. Coming back within 10 seconds (configurable, 5 to 120) carries on with nothing
-  lost. Otherwise the sitting ends and the candidate sees why; answers already saved are
+  starts. Coming back within 10 seconds (fixed: it is the time the agreement states)
+  carries on with nothing lost. Otherwise the sitting ends and the candidate sees why; answers already saved are
   kept and marked.
 - **The server decides**, from the page's reports and its own clock: a page that stops
   reporting (closed, crashed, offline) is ended by the sweep once the time plus 3 seconds

@@ -8,7 +8,12 @@ room and what they may do there, and the media server enforces it:
 * an examiner may receive, publish nothing and is hidden from candidates.
 
 Identities carry no personal data. Candidates are known in the room only by their sitting
-id, so a candidate's browser learns nothing about who else is sitting the exam.
+id. The media server tells every participant who else is connected, so a candidate's
+browser can learn how many others are in the room and their opaque sitting ids, but never
+a name, an email or any of their media.
+
+When a sitting ends, the server also removes the candidate from the room, so a page that
+keeps running (or a modified one) cannot go on sending.
 """
 
 from __future__ import annotations
@@ -17,11 +22,20 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
+import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from typing import Any
 
+from sqlalchemy import event
+from sqlalchemy.orm import Session
+
 from app.core.config import get_settings
+
+log = logging.getLogger(__name__)
 
 CANDIDATE_PREFIX = "c-"
 EXAMINER_PREFIX = "x-"
@@ -106,3 +120,53 @@ def examiner_token(exam_id: uuid.UUID, user_id: uuid.UUID) -> str:
             },
         )
     )
+
+
+# ------------------------------------------------------------------ removing a candidate
+
+
+def remove_candidate(db: Session, exam_id: uuid.UUID, session_id: uuid.UUID) -> None:
+    """Take a candidate out of the room once the current transaction commits (an ended,
+    terminated or revoked sitting). Runs in the background and never blocks or fails the
+    request: the candidate's own page also leaves, and a new room token is refused."""
+    if not configured():
+        return
+    room, identity = room_name(exam_id), candidate_identity(session_id)
+
+    def after_commit(_session: Session) -> None:
+        _spawn(room, identity)
+
+    event.listen(db, "after_commit", after_commit, once=True)
+
+
+def _spawn(room: str, identity: str) -> None:
+    threading.Thread(
+        target=_remove, args=(room, identity), name="livekit-remove", daemon=True
+    ).start()
+
+
+def _api_base() -> str:
+    url = (get_settings().livekit_url or "").rstrip("/")
+    if url.startswith("wss://"):
+        return "https://" + url[len("wss://") :]
+    if url.startswith("ws://"):
+        return "http://" + url[len("ws://") :]
+    return url
+
+
+def _remove(room: str, identity: str) -> None:
+    token = _sign(_claims("candor-api", {"room": room, "roomAdmin": True}))
+    req = urllib.request.Request(  # noqa: S310 - the operator's own media server
+        f"{_api_base()}/twirp/livekit.RoomService/RemoveParticipant",
+        data=json.dumps({"room": room, "identity": identity}).encode(),
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5):  # noqa: S310
+            pass
+    except urllib.error.HTTPError as e:
+        if e.code != 404:  # 404: already gone, or the room has closed
+            log.warning("exam room: removing a participant failed (HTTP %s)", e.code)
+    except OSError as e:
+        log.warning("exam room: media server unreachable (%s)", type(e).__name__)

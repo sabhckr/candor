@@ -83,9 +83,7 @@ class Settings(BaseSettings):
     # Total time a sitting's clock may be stopped for screen-share pauses.
     exam_pause_allowance_seconds: int = 300
     exam_heartbeat_seconds: int = 12
-    # The 10-second return rule: how long a candidate has to come back to the exam after
-    # leaving full screen, hiding it or stopping a shared screen, camera or microphone.
-    exam_exit_grace_seconds: int = Field(default=10, ge=5, le=120)
+    # The 10-second return rule (fixed at 10 s, the time the agreement states).
     # Slack for the request that reports the return to reach the server.
     exam_exit_network_slack_seconds: int = Field(default=3, ge=0, le=30)
 

@@ -300,6 +300,8 @@ def staff_room_token(
     """Join the live exam room to supervise. Receive-only and hidden from candidates. Every
     join is written to the audit log."""
     exam = _exam(db, ctx, exam_id)
+    if exam.archived_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam is archived")
     if not sessions.safeguards_of(exam).group_room:
         raise HTTPException(status.HTTP_409_CONFLICT, "this exam does not use the live room")
     if not livekit.configured():
@@ -330,12 +332,15 @@ def staff_room_token(
 def room_focus(
     exam_id: uuid.UUID, body: FocusIn, ctx: StaffContext = HR, db: Session = Depends(get_db)
 ) -> None:
-    """An examiner opened one candidate in the live room, with sound. Audited."""
+    """An examiner opened one candidate in the live room, or switched on their sound in the
+    grid. Audited, either way."""
     exam = _exam(db, ctx, exam_id)
     es = _sitting(db, ctx, body.session_id)
     if es.exam_id != exam.id:
         raise _not_found()
-    _audit(db, ctx, es, "exam.room_candidate_opened")
+    _audit(
+        db, ctx, es, "exam.room_candidate_heard" if body.listen else "exam.room_candidate_opened"
+    )
     db.commit()
 
 
@@ -350,6 +355,8 @@ def give_resit(
     ended. The ended sitting and its record stay unchanged. Optionally emails the new link."""
     es = _sitting(db, ctx, session_id)
     check_wording(body.reason, what="the reason")
+    # The same check as giving any sitting: nothing that cannot run is handed out.
+    _check_built(sessions.exam_of(db, es))
     new = sessions.grant_resit(db, es, ctx.user, body.reason)
     if body.send_invitation:
         iv = db.get(Interview, new.interview_id)

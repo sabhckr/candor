@@ -218,12 +218,16 @@ exam closes or its link lapses.
   or emails travel to the media server.
 - Examiner tokens are for HR and admins of the exam's organisation only, receive only and
   are hidden. Joining the room and opening a candidate are written to the audit log.
+- When a sitting ends, the API removes the candidate from the room (LiveKit
+  `RemoveParticipant`, after the database commit, in the background). An examiner whose
+  role is removed keeps an open room page until they leave it; new tokens are refused.
 - The media server sees the media in transit (it is an SFU). Choose a provider you trust
   with it; nothing is recorded by Candor.
 
 ### The return rule and re-sits
-- Leaving and coming back are reported by the page with ids, so a retried report counts
-  once; the countdown and the end are decided on the server, by a conditional update, so a
+- Leaving and coming back are reported by the page; every change of state is recorded
+  under a server id, so a reused client id cannot hide one. A hand-in sent after the 10
+  seconds ran out ends the sitting by the rule; the countdown and the end are decided on the server, by a conditional update, so a
   return and the end arriving together resolve one way only (tested on PostgreSQL). A
   return is refused while the screen share is still stopped. While away, the paper and
   answer saves are refused.
