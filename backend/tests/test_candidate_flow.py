@@ -95,6 +95,22 @@ def test_invalid_and_revoked_links_are_rejected(app_client, invited):
     assert c.post("/api/candidate/session", json={"token": old}).status_code == 404
 
 
+def test_a_new_link_signs_out_whoever_opened_the_old_one(app_client, invited):
+    """A link sent to the wrong person: once HR issues a new one, the person who opened the
+    old link can no longer act as the candidate, only the holder of the new link can."""
+    wrong = CandidateBrowser(app_client.app, invited["url"])
+    assert wrong.get("/api/candidate/me").status_code == 200
+    r = invited["hr"].post(f"/api/interviews/{invited['interview']['id']}/invitations")
+    assert r.status_code == 201
+    assert wrong.get("/api/candidate/me").status_code == 401
+    assert wrong.get("/api/candidate/notice").status_code == 401
+    agree = {"notice_version": "x", "notice_sha256": "0" * 64, "agree": True}
+    assert wrong.post("/api/candidate/consent", agree).status_code == 401
+    assert wrong.post("/api/candidate/consent/withdraw").status_code == 401
+    right = CandidateBrowser(app_client.app, r.json()["url"])
+    assert right.get("/api/candidate/me").status_code == 200
+
+
 def test_portal_shows_interview_context(app_client, invited):
     cand = CandidateBrowser(app_client.app, invited["url"])
     me = cand.get("/api/candidate/me").json()

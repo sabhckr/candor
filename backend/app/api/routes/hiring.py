@@ -31,6 +31,7 @@ from app.models import (
 from app.models.enums import (
     ActorType,
     AssessmentKind,
+    EndReason,
     InterviewMode,
     InterviewStatus,
     RequestStatus,
@@ -65,8 +66,9 @@ from app.services.interviews import (
     open_request_count,
     refresh_status,
 )
-from app.services.live import open_session_for
+from app.services.live import announce_end, end_session, open_session_for
 from app.services.notice import SETUP_CHECKS, notice_out
+from app.services.recording_jobs import finish_orphaned
 
 router = APIRouter(prefix="/api", tags=["hiring"])
 
@@ -350,6 +352,11 @@ def cancel_interview(
     iv = _visible_interview(db, ctx, interview_id)
     if iv.status in TERMINAL:
         raise HTTPException(status.HTTP_409_CONFLICT, "interview is already closed")
+    # An open room is ended first: the candidate's camera, microphone and measurements
+    # stop, everyone in the room is told, and its recordings are finalised.
+    live = open_session_for(db, iv.id)
+    if live is not None:
+        end_session(db, live, EndReason.ABANDONED, actor=ctx.user)
     iv.status = InterviewStatus.CANCELLED
     now = utcnow()
     for inv in db.scalars(
@@ -366,6 +373,9 @@ def cancel_interview(
         target_id=iv.id,
     )
     db.commit()
+    if live is not None:
+        announce_end(live)
+        finish_orphaned(db, live.id)
     return _summary(db, iv)
 
 

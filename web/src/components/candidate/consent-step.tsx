@@ -63,17 +63,18 @@ export function ConsentStep({ onDone, renewal = false, exam = false }: { onDone:
     try {
       await api("/api/candidate/consent", {
         method: "POST",
-        body: { notice_version: notice.version, notice_sha256: notice.sha256, agree },
+        // The categories this page listed: if the hiring team changed them meanwhile,
+        // the server refuses the decision and the current agreement is shown instead.
+        body: { notice_version: notice.version, notice_sha256: notice.sha256, agree, required_scopes: notice.required_scopes },
       });
       onDone();
     } catch (e) {
-      setError(
-        e instanceof ApiError && e.status === 409
-          ? "The agreement was updated while you were reading. Please reload the page and review it again."
-          : e instanceof Error
-            ? e.message
-            : "Could not save your decision",
-      );
+      if (e instanceof ApiError && e.status === 409) {
+        setError("The agreement was updated while you were reading. Please review it again below; nothing was saved.");
+        api<Notice>("/api/candidate/notice").then(setNotice).catch(() => undefined);
+      } else {
+        setError(e instanceof Error ? e.message : "Could not save your decision");
+      }
       setBusy(null);
     }
   }

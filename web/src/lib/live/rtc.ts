@@ -26,6 +26,9 @@ export class Mesh {
   private screen: { track: MediaStreamTrack; stream: MediaStream } | null = null;
   private reoffer = new Set<string>();
   private pendingIce = new Map<string, RTCIceCandidateInit[]>();
+  // Per peer: a pending ICE restart while the connection is down, and how many were tried.
+  private restartTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private restartAttempts = new Map<string, number>();
   private off: () => void;
   onChange: (remotes: RemoteMedia[]) => void = () => {};
 
@@ -96,17 +99,56 @@ export class Mesh {
       this.streams.set(peerId, stream);
       this.emit();
     };
-    pc.onconnectionstatechange = () => this.emit();
+    pc.onconnectionstatechange = () => {
+      this.emit();
+      this.watchConnection(peerId, pc);
+    };
     return pc;
+  }
+
+  /** A connection that drops or fails is restarted (new ICE candidates, same call) instead
+   * of leaving a frozen or black video. The peer that made the first offer restarts it, so
+   * the two sides do not both try; it keeps trying, less often, until it connects. */
+  private watchConnection(peerId: string, pc: RTCPeerConnection) {
+    const state = pc.connectionState;
+    if (state === "connected") {
+      this.clearRestart(peerId);
+      this.restartAttempts.delete(peerId);
+      return;
+    }
+    if ((state !== "failed" && state !== "disconnected") || this.restartTimers.has(peerId)) return;
+    if (this.self.id >= peerId) return;
+    const attempts = this.restartAttempts.get(peerId) ?? 0;
+    // A drop often recovers by itself within a few seconds; a failure does not.
+    const wait = state === "failed" ? Math.min(30_000, 1000 * 2 ** attempts) : 5000;
+    this.restartTimers.set(
+      peerId,
+      setTimeout(() => {
+        this.restartTimers.delete(peerId);
+        // Recovered, closed, or already reconnecting: nothing to do (a later drop or
+        // failure schedules again).
+        if (this.pcs.get(peerId) !== pc || (pc.connectionState !== "failed" && pc.connectionState !== "disconnected")) return;
+        this.restartAttempts.set(peerId, attempts + 1);
+        if (pc.signalingState === "stable") void this.offer(peerId, true).catch(() => undefined);
+        // Still down after this attempt: try again (the state may not change to tell us).
+        this.watchConnection(peerId, pc);
+      }, wait),
+    );
+  }
+
+  private clearRestart(peerId: string) {
+    const t = this.restartTimers.get(peerId);
+    if (t) clearTimeout(t);
+    this.restartTimers.delete(peerId);
   }
 
   private relay(to: string, data: RtcPayload) {
     this.socket.send({ type: "rtc", to, data });
   }
 
-  private async offer(peerId: string) {
+  private async offer(peerId: string, iceRestart = false) {
     const pc = this.pc(peerId);
-    await pc.setLocalDescription(await pc.createOffer());
+    await pc.setLocalDescription(await pc.createOffer(iceRestart ? { iceRestart: true } : undefined));
     if (pc.localDescription) this.relay(peerId, { kind: "description", description: pc.localDescription.toJSON() });
   }
 
@@ -140,6 +182,8 @@ export class Mesh {
   }
 
   private dropPeer(peerId: string) {
+    this.clearRestart(peerId);
+    this.restartAttempts.delete(peerId);
     this.mainId.delete(peerId);
     this.screens.delete(peerId);
     this.reoffer.delete(peerId);
@@ -208,6 +252,8 @@ export class Mesh {
 
   close() {
     this.off();
+    for (const t of this.restartTimers.values()) clearTimeout(t);
+    this.restartTimers.clear();
     for (const pc of this.pcs.values()) pc.close();
     this.pcs.clear();
     this.peers.clear();

@@ -108,7 +108,10 @@ def end_session(
     live.status = LiveSessionStatus.ENDED
     live.ended_at = utcnow()
     live.end_reason = reason
-    if reason == EndReason.COMPLETED:
+    if iv.status == InterviewStatus.CANCELLED:
+        # A cancelled interview stays cancelled whatever the room's ending.
+        pass
+    elif reason == EndReason.COMPLETED:
         iv.status = InterviewStatus.COMPLETED
     else:
         # Back to the pre-interview state that consent and the device check imply.

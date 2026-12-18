@@ -109,6 +109,32 @@ export class SaveQueue {
     }
   }
 
+  /** The server refused a save because the exam is not taking answers (paused or ended). */
+  get halted(): boolean {
+    return this.stopped;
+  }
+
+  /** Before handing in: send everything still waiting now, including a save already on its
+   * way or waiting to retry, and wait for it. True once nothing is left; false if a save
+   * was refused or could not be sent within `timeoutMs` (offline). */
+  async drain(timeoutMs = 10_000): Promise<boolean> {
+    const until = Date.now() + timeoutMs;
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    while (this.pending > 0) {
+      if (this.stopped || Date.now() >= until) return false;
+      if (this.inFlight) {
+        await pause(50);
+        continue;
+      }
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = null;
+      await this.flush();
+      // A failed attempt scheduled a retry: try again shortly rather than after the backoff.
+      if (this.timer !== null) await pause(300);
+    }
+    return true;
+  }
+
   dispose(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;

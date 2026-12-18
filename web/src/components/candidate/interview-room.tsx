@@ -10,6 +10,7 @@ import { borrowFullscreen, returnFullscreen } from "@/lib/fullscreen";
 import { GazeCheckOverlay, type GazeCheckControls } from "./gaze-check-overlay";
 import { FullscreenPrompt, SetupChecksCard } from "./setup-checks";
 import { SCOPE_LABEL } from "@/lib/live/protocol";
+import { connectionNotice } from "@/lib/live/connection";
 
 const ORDER = ["live_video", "live_audio", "transcription", "visual_observation", "audio_observation", "ai_descriptions", "session_recording", "fullscreen", "screen_share", "app_check", "phone_companion"];
 
@@ -340,7 +341,14 @@ export function InterviewRoom({ portal, onDone }: { portal: Portal; onDone: () =
       <div className="relative overflow-hidden rounded-2xl bg-ink">
         <div className="aspect-video w-full">
           {remote && remote.stream.getTracks().length > 0 ? (
-            <VideoView stream={remote.stream} label={`${remote.peer.name}’s video`} className="size-full" />
+            <>
+              <VideoView stream={remote.stream} label={`${remote.peer.name}’s video`} className="size-full" />
+              {connectionNotice(remote.state) && (
+                <p role="status" className="absolute inset-0 flex items-center justify-center bg-ink/75 p-6 text-center text-paper">
+                  {connectionNotice(remote.state)}
+                </p>
+              )}
+            </>
           ) : (
             <div className="flex size-full items-center justify-center p-6 text-center text-paper/80">
               {status === "connecting"

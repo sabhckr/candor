@@ -426,6 +426,31 @@ def test_video_only_interview_stores_no_observation_data(client, org_setup, db):
     assert db.scalar(select(SignalSample)) is None
 
 
+def test_cancelling_an_interview_ends_its_open_room(client, org_setup, db):
+    """Cancelling while the room is open closes the room for everyone, and the interview
+    stays cancelled however staff later try to end the room."""
+    from app.models import LiveSession
+    from app.models.enums import LiveSessionStatus
+
+    room = Room(client)
+    sid = room.open()
+    with room.ws(sid, "staff") as staff, room.ws(sid, "candidate") as cand:
+        room.join(staff, "staff")
+        room.join(cand, "candidate")
+        r = room.staff_post(f"/api/interviews/{room.iv['id']}/cancel")
+        assert r.status_code == 200 and r.json()["status"] == "cancelled"
+        assert until(staff, "session_ended")["reason"] == "abandoned"
+    db.expire_all()
+    live = db.get(LiveSession, uuid.UUID(sid))
+    assert live is not None and live.status == LiveSessionStatus.ENDED
+    for reason in ("abandoned", "completed"):
+        room.staff_post(f"/api/live/{sid}/end", {"reason": reason})
+        assert client.get(f"/api/interviews/{room.iv['id']}").json()["status"] == "cancelled"
+    # Nobody can reconnect to the room.
+    with pytest.raises(WebSocketDisconnect), room.ws(sid, "staff") as ws:
+        ws.receive_json()
+
+
 def test_withdrawal_mid_interview_stops_everything(client, org_setup, db):
     room = Room(client)
     sid = room.open()
