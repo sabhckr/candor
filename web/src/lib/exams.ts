@@ -13,6 +13,8 @@ export const DEFAULT_SAFEGUARDS: Safeguards = {
   snapshot_interval_s: 120,
   identity: false,
   email_approval: true,
+  group_room: false,
+  exit_rule: false,
 };
 
 type Switch = Exclude<
@@ -44,6 +46,16 @@ export const SAFEGUARD_SWITCHES: { key: Switch; label: string; help: string }[] 
     help: "Through the browser's own permission window. Live only, never recorded. The exam pauses if sharing stops.",
   },
   {
+    key: "group_room",
+    label: "Live exam room",
+    help: "Every candidate's camera, microphone and screen go live to examiners, like a video call: see all at once, open one to see and hear them. Candidates cannot see each other. Never recorded. Needs a media server.",
+  },
+  {
+    key: "exit_rule",
+    label: "10-second return rule",
+    help: "Leaving full screen, hiding the exam or stopping a shared screen, camera or microphone hides the questions and starts a 10-second countdown. Not back in time: the sitting ends, answers kept, and you decide on a re-sit.",
+  },
+  {
     key: "copy_block",
     label: "Block copy, paste and right-click",
     help: "Inside the exam page only, with each attempt counted. The computer's own clipboard and screenshots cannot be controlled.",
@@ -59,6 +71,17 @@ export const SAFEGUARD_SWITCHES: { key: Switch; label: string; help: string }[] 
     help: "Optional program the candidate runs. It reports only apps on the published list, never other programs or files.",
   },
 ];
+
+/** Switch one safeguard and keep the others consistent: the live room shares the screen, and
+ * the return rule needs full screen. Turning a needed one off turns off what needs it. */
+export function switchSafeguard(sg: Safeguards, key: Switch, on: boolean): Safeguards {
+  const next: Safeguards = { ...sg, [key]: on };
+  if (key === "group_room" && on) next.screen_share = true;
+  if (key === "screen_share" && !on) next.group_room = false;
+  if (key === "exit_rule" && on) next.fullscreen = true;
+  if (key === "fullscreen" && !on) next.exit_rule = false;
+  return next;
+}
 
 export const CAMERA_EVIDENCE: { key: Safeguards["camera_evidence"]; label: string; help: string }[] = [
   { key: "none", label: "No camera evidence", help: "Only the activity record: answers, timing, page exits." },

@@ -7,6 +7,9 @@ export interface ServerClock {
   paused: boolean;
   needs_examiner?: boolean;
   pause_allowance_left_ms?: number;
+  /** The 10-second return rule: set while the candidate is away from the exam. */
+  away_reason?: string | null;
+  away_remaining_ms?: number | null;
 }
 
 export class Countdown {

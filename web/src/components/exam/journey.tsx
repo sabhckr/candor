@@ -38,6 +38,7 @@ const MISSING: Record<string, string> = {
   fullscreen: "Your browser does not allow full screen for this page.",
   screen_share: "Your browser cannot share a screen. A current Chrome, Edge or Firefox on a computer can.",
   camera: "Your camera could not be used. Check that it is connected and that this page may use it.",
+  microphone: "Your microphone could not be used. Check that it is connected and that this page may use it.",
 };
 
 export function ExamJourney({ portal: me, refreshMe }: { portal: Portal; refreshMe: () => Promise<unknown> }) {
@@ -150,7 +151,7 @@ export function ExamJourney({ portal: me, refreshMe }: { portal: Portal; refresh
     case "device_check":
       return frame(<DeviceCheck p={p} onDone={setP} onHelp={() => setAsking(true)} />);
     case "screen_share":
-      return frame(<ScreenStep onShared={(s, next) => { share.current = s; setP(next); }} />);
+      return frame(<ScreenStep p={p} onShared={(s, next) => { share.current = s; setP(next); }} />);
     case "ready":
       return frame(
         <ReadyStep
@@ -321,7 +322,8 @@ function IdentityStep({ onDone, onHelp }: { onDone: (p: ExamPortal) => void; onH
 function DeviceCheck({ p, onDone, onHelp }: { p: ExamPortal; onDone: (p: ExamPortal) => void; onHelp: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const needsCamera = p.safeguards.camera_evidence !== "none";
+  const room = Boolean(p.safeguards.group_room);
+  const needsCamera = p.safeguards.camera_evidence !== "none" || room;
 
   async function run() {
     setBusy(true);
@@ -340,6 +342,7 @@ function DeviceCheck({ p, onDone, onHelp }: { p: ExamPortal; onDone: (p: ExamPor
       network = { status: "offline" };
     }
     let camera: Record<string, string> | undefined;
+    let microphone: Record<string, string> | undefined;
     if (needsCamera) {
       // Opened only because this exam uses the camera, and closed again straight away.
       try {
@@ -350,8 +353,23 @@ function DeviceCheck({ p, onDone, onHelp }: { p: ExamPortal; onDone: (p: ExamPor
         camera = { status: "unavailable" };
       }
     }
+    if (room) {
+      // The live exam room sends the microphone to examiners: checked the same way.
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+        for (const t of s.getTracks()) t.stop();
+        microphone = { status: "ok" };
+      } catch {
+        microphone = { status: "unavailable" };
+      }
+    }
     try {
-      onDone(await api<ExamPortal>("/api/candidate/exam/device-check", { method: "POST", body: { browser, network, ...(camera ? { camera } : {}) } }));
+      onDone(
+        await api<ExamPortal>("/api/candidate/exam/device-check", {
+          method: "POST",
+          body: { browser, network, ...(camera ? { camera } : {}), ...(microphone ? { microphone } : {}) },
+        }),
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not run the check");
     } finally {
@@ -364,7 +382,11 @@ function DeviceCheck({ p, onDone, onHelp }: { p: ExamPortal; onDone: (p: ExamPor
       <h1 className="font-display text-4xl leading-tight">Device check</h1>
       <p className="text-lg text-ink-2">
         A quick check that your browser and internet connection can run this exam
-        {needsCamera ? ", and that your camera works. The camera is opened for a moment and closed again." : ". Your camera and microphone are not used."}
+        {room
+          ? ", and that your camera and microphone work. Each is opened for a moment and closed again."
+          : needsCamera
+            ? ", and that your camera works. The camera is opened for a moment and closed again."
+            : ". Your camera and microphone are not used."}
       </p>
       {p.device_missing.length > 0 && (
         <div role="alert" className="card space-y-2 p-5">
@@ -382,7 +404,9 @@ function DeviceCheck({ p, onDone, onHelp }: { p: ExamPortal; onDone: (p: ExamPor
   );
 }
 
-function ScreenStep({ onShared }: { onShared: (s: ScreenShare, p: ExamPortal) => void }) {
+function ScreenStep({ p, onShared }: { p: ExamPortal; onShared: (s: ScreenShare, p: ExamPortal) => void }) {
+  const rule = Boolean(p.safeguards.exit_rule);
+  const room = Boolean(p.safeguards.group_room);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -411,11 +435,22 @@ function ScreenStep({ onShared }: { onShared: (s: ScreenShare, p: ExamPortal) =>
       <h1 className="font-display text-4xl leading-tight">Share your screen</h1>
       <p className="text-lg text-ink-2">
         This exam asks you to share your entire screen while you take it. Your browser will ask which screen
-        to share: choose “Entire screen”. An examiner may watch it live during the exam. It is not recorded.
+        to share: choose “Entire screen”.{" "}
+        {room
+          ? "During the exam, examiners see it live together with your camera and hear your microphone, as in a video call."
+          : "An examiner may watch it live during the exam."}{" "}
+        It is not recorded.
       </p>
       <ul className="card space-y-2 p-5 text-sm text-ink-2">
         <li>• Only your browser can start sharing, and it always asks you first.</li>
-        <li>• If sharing stops during the exam, the exam pauses, your answers stay saved, and you can share again.</li>
+        {rule ? (
+          <li>
+            • If sharing stops during the exam, the questions are hidden and you have {p.exit_grace_seconds ?? 10} seconds
+            to share again, or your exam ends.
+          </li>
+        ) : (
+          <li>• If sharing stops during the exam, the exam pauses, your answers stay saved, and you can share again.</li>
+        )}
         <li>• Sharing ends by itself when you submit.</li>
       </ul>
       <ErrorText>{error}</ErrorText>
@@ -455,6 +490,17 @@ function ReadyStep({ p, onStarted, onChange }: { p: ExamPortal; onStarted: (pape
         <ul className="space-y-1 text-ink-2">{monitoringSummary(p).map((m) => <li key={m}>• {m}</li>)}</ul>
         <p className="text-muted">Nothing else, and nothing after you submit or the time runs out.</p>
       </div>
+      {p.safeguards.exit_rule && (
+        <div role="note" className="rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm">
+          <p className="font-medium">The 10-second return rule applies.</p>
+          <p className="mt-1 text-ink-2">
+            Stay in full screen with the exam in front until you submit. If you leave full screen, switch to
+            another window, minimise the browser or stop sharing{p.safeguards.group_room ? " your screen, camera or microphone" : ""}, the
+            questions are hidden and you have {p.exit_grace_seconds ?? 10} seconds to come back. Otherwise your exam ends
+            and you cannot restart it yourself. Close other programs and silence notifications before you start.
+          </p>
+        </div>
+      )}
       {notOpen && <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-sm">This exam opens {formatWhen(p.opens_at as string)}.</p>}
       <ErrorText>{error}</ErrorText>
       <Button busy={busy} disabled={notOpen} onClick={() => void start()}>Start exam</Button>
@@ -463,6 +509,7 @@ function ReadyStep({ p, onStarted, onChange }: { p: ExamPortal; onStarted: (pape
 }
 
 function Ended({ p }: { p: ExamPortal }) {
+  if (p.ended_reason === "left_exam") return <LeftExam p={p} />;
   const text: Record<string, [string, string]> = {
     submitted: ["Your exam was received", `Thank you. ${p.org_name} will review it and contact you.`],
     time_up: ["Your exam was received", `The time ran out, so your exam was handed in as it stood. Every answer you had chosen was saved. ${p.org_name} will review it and contact you.`],
@@ -479,6 +526,80 @@ function Ended({ p }: { p: ExamPortal }) {
         <p role="status" className="rounded-lg bg-ok-soft px-4 py-3 text-ok">
           All monitoring for this exam has stopped: the activity record, the camera and screen sharing are off.
         </p>
+      )}
+      <p className="text-sm text-muted">From “Your privacy” above you can see what you agreed to and ask for a copy or deletion of your data.</p>
+    </div>
+  );
+}
+
+const LEFT_HOW: Record<string, string> = {
+  fullscreen: "you left full screen",
+  hidden: "the exam was hidden or minimised",
+  focus: "another window was in front of the exam",
+  screen_share: "your screen was no longer shared",
+  camera: "your camera stopped",
+  microphone: "your microphone stopped",
+};
+
+/** The 10-second return rule ended this sitting: what happened, when, what it means, and
+ * how to ask for a new sitting. Asking decides nothing; a person at the hiring team does. */
+function LeftExam({ p }: { p: ExamPortal }) {
+  const [me, setMe] = useState(p);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const t = (me.termination ?? {}) as { reason?: string; left_at?: string; ended_at?: string; grace_s?: number };
+  const at = (iso?: string) => (iso ? formatWhen(iso, { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "–");
+
+  async function ask() {
+    setBusy(true);
+    setError("");
+    try {
+      setMe(await api<ExamPortal>("/api/candidate/exam/resit-request", { method: "POST", body: { note } }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not send your request");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div role="alert" className="rounded-xl border border-danger/30 bg-danger-soft px-5 py-4">
+        <p className="eyebrow !text-danger">Exam ended · re-entry blocked</p>
+        <h1 className="mt-1 font-display text-3xl leading-tight">Your exam has ended</h1>
+        <p className="mt-2 text-ink-2">
+          At {at(t.left_at)}, {LEFT_HOW[t.reason ?? ""] ?? "the exam was no longer in front"}, and you did not return within{" "}
+          {t.grace_s ?? me.exit_grace_seconds ?? 10} seconds. Under the 10-second return rule you agreed to, the exam ended at{" "}
+          {at(t.ended_at)}. You cannot continue or restart this exam yourself.
+        </p>
+      </div>
+      <ul className="card space-y-2 p-5 text-sm text-ink-2">
+        <li>• Every answer you chose before that moment was saved and will be reviewed.</li>
+        <li>• Ending the exam is not a hiring decision. People at {me.org_name} review every sitting.</li>
+        <li>• All monitoring for this exam has stopped: the camera, the microphone and screen sharing are off.</li>
+      </ul>
+      {me.resit_given ? (
+        <p role="status" className="rounded-lg bg-ok-soft px-4 py-3 text-ok">
+          {me.org_name} has given you a new sitting. Look for a new invitation link in your email.
+        </p>
+      ) : me.resit_requested_at ? (
+        <p role="status" className="rounded-lg bg-ok-soft px-4 py-3 text-ok">
+          Your request for a new sitting was sent on {formatWhen(me.resit_requested_at)}. {me.org_name} will decide and
+          contact you.
+        </p>
+      ) : (
+        <section aria-labelledby="resit-title" className="card space-y-3 p-5">
+          <h2 id="resit-title" className="font-display text-xl">Ask for a new sitting</h2>
+          <p className="text-sm text-ink-2">
+            If something outside your control happened (a notification, a crash, a power or connection problem), you can
+            ask {me.org_name} for a new sitting. A person decides; asking once is enough.
+          </p>
+          <label className="label" htmlFor="resit-note">What happened (optional)</label>
+          <textarea id="resit-note" className="field min-h-24" maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
+          <ErrorText>{error}</ErrorText>
+          <Button busy={busy} onClick={() => void ask()}>Send my request</Button>
+        </section>
       )}
       <p className="text-sm text-muted">From “Your privacy” above you can see what you agreed to and ask for a copy or deletion of your data.</p>
     </div>
