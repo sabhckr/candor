@@ -285,8 +285,14 @@ and an allowed `Origin`.
 passes through Candor's servers. For each pair of peers the one with the smaller id makes
 the offer (no glare). This suits one candidate and one or two interviewers; larger panels
 and poor networks will need an SFU (LiveKit was the original plan and remains the upgrade
-path). **Production needs a TURN server** (`CANDOR_ICE_SERVERS`); without one, peers behind
-symmetric NAT cannot connect.
+path). **Production needs a TURN server**; without one, peers behind symmetric NAT or
+strict firewalls cannot connect. Either list one in `CANDOR_ICE_SERVERS` (static
+credentials), or set a Cloudflare Realtime TURN key (`CANDOR_TURN_CLOUDFLARE_KEY_ID` and
+`_TOKEN`): `app/realtime/ice.py` then requests short-lived credentials
+(`CANDOR_TURN_TTL_SECONDS`, default 6 h) for each participant as they join, labelled only
+with the session id. They are sent only in the socket's `welcome`, never from
+`GET /api/candidate/live`. If Cloudflare can't be reached the room opens with the static
+servers.
 
 **The socket** (`/api/ws/live/{sid}?role=…`, `app/realtime/hub.py`):
 

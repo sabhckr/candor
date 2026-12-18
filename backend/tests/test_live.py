@@ -901,3 +901,44 @@ def test_turns_are_stored_with_the_real_speaker(client, org_setup, db):
         ]
     rows = sorted(db.scalars(select(SignalSample)), key=lambda r: r.t_ms)
     assert [(r.kind, r.data["speaker"]) for r in rows] == [("turn", "staff"), ("turn", "candidate")]
+
+
+def test_room_welcome_carries_turn_but_the_candidate_endpoint_does_not(client, org_setup):
+    import httpx
+    from pydantic import SecretStr
+
+    from app.realtime import ice
+
+    settings = get_settings()
+    saved = (settings.turn_cloudflare_key_id, settings.turn_cloudflare_key_token)
+    settings.turn_cloudflare_key_id = "key-id-1"
+    settings.turn_cloudflare_key_token = SecretStr("key-secret-1")
+    seen: list[httpx.Request] = []
+    turn = {
+        "urls": ["turn:turn.cloudflare.com:3478?transport=udp"],
+        "username": "u",
+        "credential": "c",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(201, json={"iceServers": [turn]})
+
+    ice.set_transport(httpx.MockTransport(handler))
+    try:
+        room = Room(client)
+        sid = room.open()
+        # The candidate's REST view of the room never includes TURN credentials.
+        assert client.get("/api/candidate/live").json()["ice_servers"] == settings.ice_servers
+        assert seen == []
+        with room.ws(sid, "staff") as staff:
+            staff_welcome = room.join(staff, "staff")
+        with room.ws(sid, "candidate") as cand:
+            cand_welcome = room.join(cand, "candidate")
+        assert turn in staff_welcome["ice_servers"] and turn in cand_welcome["ice_servers"]
+        # One request per participant, labelled with the session id only.
+        assert len(seen) == 2
+        assert all(json.loads(r.content)["customIdentifier"] == sid.replace("-", "") for r in seen)
+    finally:
+        ice.set_transport(None)
+        settings.turn_cloudflare_key_id, settings.turn_cloudflare_key_token = saved

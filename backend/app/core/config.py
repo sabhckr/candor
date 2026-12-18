@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     # [{"urls": "turn:turn.example:3478", "username": "u", "credential": "p"}].
     # Empty means direct connections only (fine on one network; production needs TURN).
     ice_servers: list[dict[str, object]] = Field(default_factory=list)
+    # Cloudflare Realtime TURN key (dashboard: Realtime > TURN Server). When both are set,
+    # each participant gets short-lived TURN credentials on joining (app/realtime/ice.py).
+    turn_cloudflare_key_id: str | None = None
+    turn_cloudflare_key_token: SecretStr | None = None
+    # How long those credentials stay valid; longer than the longest interview.
+    turn_ttl_seconds: int = Field(default=6 * 3600, ge=600, le=48 * 3600)
     # Where encrypted recordings are written.
     media_dir: str = "media"
     # Base64 of 32 random bytes; wraps each recording's data key. Required in production.
