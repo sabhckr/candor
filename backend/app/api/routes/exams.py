@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import HR_ROLES, StaffContext, rate_limit, require_roles
-from app.core.db import get_db, utcnow
+from app.core.db import as_utc, get_db, utcnow
 from app.models import Exam, Question
 from app.models.enums import ActorType
 from app.schemas.exams import (
@@ -62,6 +62,12 @@ def _question(db: Session, ctx: StaffContext, question_id: uuid.UUID) -> Questio
     if q is None or q.org_id != ctx.user.org_id:
         raise _not_found()
     return q
+
+
+EXAM_CHANGED_ELSEWHERE = (
+    "this exam was changed elsewhere (by someone else, or in another tab) after you opened "
+    "it. Load the latest settings, then make your change again"
+)
 
 
 @router.get("/questions", response_model=list[QuestionOut])
@@ -220,6 +226,14 @@ def update_exam(
     exam = _exam(db, ctx, exam_id)
     if exam.archived_at is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "this exam is archived")
+    if body.expected_updated_at is not None:
+        # Lock the row (PostgreSQL) so two saves at the same moment are checked one after
+        # the other: the second sees the first one's change and is refused.
+        current = db.execute(
+            select(Exam.updated_at).where(Exam.id == exam.id).with_for_update()
+        ).scalar_one()
+        if as_utc(current) != as_utc(body.expected_updated_at):
+            raise HTTPException(status.HTTP_409_CONFLICT, EXAM_CHANGED_ELSEWHERE)
     before = svc.locked_fields(exam)
     svc.apply_exam(db, ctx.user, exam, body)
     db.flush()

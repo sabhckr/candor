@@ -411,3 +411,96 @@ def test_archived_exam_is_hidden_and_locked(app_client, org_setup):
     assert hr.get("/api/exams").json() == []
     assert len(hr.get("/api/exams?include_archived=true").json()) == 1
     assert put(hr, f"/api/exams/{exam['id']}", exam_body(job, [q["id"]])).status_code == 409
+
+
+# ------------------------------------------------------------------ a page left open
+
+
+def _exam_for_editing(hr: Staff) -> dict[str, Any]:
+    job = hr.post("/api/jobs", {"title": "Editing conflicts"}).json()
+    q = add_question(hr)
+    r = hr.post("/api/exams", exam_body(job["id"], [q["id"]]))
+    assert r.status_code == 201, r.text
+    return hr.get(f"/api/exams/{r.json()['id']}").json()
+
+
+def test_an_older_page_cannot_overwrite_a_newer_save(app_client, org_setup):
+    hr = Staff(app_client, "hr@acme.example")
+    exam = _exam_for_editing(hr)
+    url = f"/api/exams/{exam['id']}"
+    body = exam_body(exam["job_id"], [q["question_id"] for q in exam["questions"]])
+    # Two tabs opened the same version. The first saves snapshots...
+    first = put(
+        hr,
+        url,
+        {
+            **body,
+            "safeguards": {"camera_evidence": "snapshots"},
+            "expected_updated_at": exam["updated_at"],
+        },
+    )
+    assert first.status_code == 200, first.text
+    # ...the second, still showing the old settings, is refused, and changes nothing.
+    second = put(
+        hr,
+        url,
+        {
+            **body,
+            "safeguards": {"camera_evidence": "video"},
+            "expected_updated_at": exam["updated_at"],
+        },
+    )
+    assert second.status_code == 409
+    assert second.json()["detail"].startswith("this exam was changed elsewhere")
+    assert hr.get(url).json()["safeguards"]["camera_evidence"] == "snapshots"
+    # The page that saved can keep saving, using the version it got back.
+    again = put(
+        hr,
+        url,
+        {**body, "title": "Renamed", "expected_updated_at": first.json()["updated_at"]},
+    )
+    assert again.status_code == 200, again.text
+    # After loading the latest version, the other page can save too.
+    latest = hr.get(url).json()
+    ok = put(hr, url, {**body, "expected_updated_at": latest["updated_at"]})
+    assert ok.status_code == 200, ok.text
+
+
+def test_a_save_without_a_version_still_works(app_client, org_setup):
+    hr = Staff(app_client, "hr@acme.example")
+    exam = _exam_for_editing(hr)
+    body = exam_body(exam["job_id"], [q["question_id"] for q in exam["questions"]])
+    r = put(hr, f"/api/exams/{exam['id']}", {**body, "title": "No version sent"})
+    assert r.status_code == 200 and r.json()["title"] == "No version sent"
+
+
+@pytest.mark.skipif(not IS_PG, reason="row locks need PostgreSQL")
+def test_two_pages_saving_the_same_version_at_once_give_one_save(app_client, org_setup):
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    hr = Staff(app_client, "hr@acme.example")
+    exam = _exam_for_editing(hr)
+    url = f"/api/exams/{exam['id']}"
+    body = exam_body(exam["job_id"], [q["question_id"] for q in exam["questions"]])
+    pages = [Staff(TestClient(app_client.app), "hr@acme.example") for _ in range(2)]
+    gate = threading.Barrier(2)
+    codes: list[int] = [0, 0]
+
+    def save(i: int) -> None:
+        gate.wait(timeout=20)
+        r = put(
+            pages[i], url, {**body, "title": f"Page {i}", "expected_updated_at": exam["updated_at"]}
+        )
+        codes[i] = r.status_code
+
+    for _ in range(5):
+        exam = hr.get(url).json()
+        gate.reset()
+        threads = [threading.Thread(target=save, args=(i,)) for i in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=60)
+        assert sorted(codes) == [200, 409], codes
