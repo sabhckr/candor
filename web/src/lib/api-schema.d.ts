@@ -2372,6 +2372,8 @@ export interface components {
             notice_sha256: string;
             /** Agree */
             agree: boolean;
+            /** Required Scopes */
+            required_scopes?: string[] | null;
         };
         /** ConsentRecordOut */
         ConsentRecordOut: {

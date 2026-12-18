@@ -295,7 +295,14 @@ def save_answer(
     client_event_id: str,
     client_at: datetime | None,
 ) -> None:
-    if es.state != S.ACTIVE:
+    # Lock the sitting and read it again first. Ending a sitting claims the same row, so a
+    # save and an end can no longer overlap: either the save lands before the sitting is
+    # marked (and is scored) or it sees the sitting has ended and is refused.
+    db.refresh(es, with_for_update=True)
+    if es.state != S.ACTIVE or es.ended_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam is paused or has ended")
+    deadline = effective_deadline(es)
+    if deadline is not None and utcnow() >= deadline:
         raise HTTPException(status.HTTP_409_CONFLICT, "this exam is paused or has ended")
     if es.away_since is not None:
         raise HTTPException(

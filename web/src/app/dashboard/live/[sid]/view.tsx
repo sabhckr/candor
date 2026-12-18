@@ -13,6 +13,7 @@ import { Badge, Button, cx, ErrorText } from "@/components/ui";
 import { SCOPE_LABEL } from "@/lib/live/protocol";
 import { clock } from "@/lib/live/series";
 import { OverlayBuffer } from "@/lib/live/overlay-buffer";
+import { connectionNotice } from "@/lib/live/connection";
 import { StaffRoom, type StaffSnapshot } from "@/lib/live/staff-room";
 import { useStaffSession } from "@/lib/staff-session";
 
@@ -166,6 +167,11 @@ export function LiveRoomPage() {
                   <Video stream={candidate.stream} label="Candidate’s video" className="size-full" videoRef={candidateVideo} />
                   {snap.scopes.visual_observation && (layers.eyes || layers.gaze || layers.hands || layers.body) && (
                     <VideoOverlay buffer={overlay} videoRef={candidateVideo} now={sessionNow} layers={layers} />
+                  )}
+                  {connectionNotice(candidate.state) && (
+                    <p role="status" className="absolute inset-0 flex items-center justify-center bg-ink/75 p-6 text-center text-paper">
+                      {connectionNotice(candidate.state)}
+                    </p>
                   )}
                 </>
               ) : (
