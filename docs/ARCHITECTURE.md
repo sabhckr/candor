@@ -192,6 +192,17 @@ and data requests work for exams with no change. Interview-only routes refuse ex
 | `exam_exceptions`, `exam_results`, `exam_reviews` | HR exceptions; server marking; notes, identity review and the decision (only ever set by a person) |
 | `job_queue`, `email_messages`, `retention_log` | background jobs; email delivery status (no bodies); what the retention job deleted |
 
+### Implemented (migration `a7c3e91f0b42`, live exam room, return rule, re-sits)
+
+`exam_sessions` gains `away_since` and `away_reason` (the running countdown),
+`termination` (why and when a sitting ended under the return rule), and the re-sit fields
+`resit_requested_at`, `resit_note`, `resit_session_id` and `resit_of_id` (links between the
+ended sitting and the new one). The new state `terminated` needs no schema change (states
+are stored as text). `services/livekit.py` signs room tokens; media flows browser → LiveKit
+→ examiner browsers and never through the API. Web: `lib/exam/room-media.ts` (candidate
+publishing), `lib/exam/presence.ts` (what counts as away), `components/exam/live-room.tsx`
+(the examiner grid at `/dashboard/exams/[id]/room`).
+
 Code map: `services/exam_sessions.py` (state machine, onboarding, HR actions),
 `services/exam_runtime.py` (paper, clock, answers, events, pause, end, marking),
 `services/exam_board.py` (board row, timeline, report), `services/exam_reports.py` (PDF,

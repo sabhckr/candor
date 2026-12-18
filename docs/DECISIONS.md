@@ -33,6 +33,19 @@ Requests made when pull request 5 was reviewed. Each is binding on the step it n
 | R3 | Chrome/Edge rule (D2): the device check does not enforce it yet. Build it in Step 5. | Step 5 | Open. Not built. |
 | R4 | Erasure change (D1): in Step 7, back up first and test the one-time database change on a copy before touching real data. | Step 7 | Open. Order to follow: (1) take a backup and confirm it restores; (2) run the change on a copy of the database; (3) run `candor verify-audit` and the test suite against the copy; (4) only then run it on real data. |
 
+## Live exam room and the return rule (18 Dec 2026)
+
+- **D5** The owner asked for every candidate in one live room, with camera, microphone and
+  screen, watched by HR together and one at a time; and for a sitting to end when the
+  candidate leaves the exam. Decided: a LiveKit media server (large rooms), examiners hear
+  only the candidate they open, and a **10-second return rule** that ends the sitting if
+  the candidate is not back in time. This is the one place where Candor ends something
+  without a person: it is optional per exam, set out in the agreement before the candidate
+  agrees, warned about again before Start, shows a countdown, keeps every saved answer and
+  decides nothing about the candidate. A new sitting is given by HR on request.
+- The agreement text changed (version `2026-12.6`), so every candidate agrees again on
+  their next visit. Deploy when no exam is running.
+
 ## Still open (plan Step 6)
 
 1. How long answers, results, activity events, recordings and transcripts are kept (audit

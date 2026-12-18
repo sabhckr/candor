@@ -112,6 +112,26 @@ Listed here so they are not forgotten or assumed. See [DECISIONS.md](DECISIONS.m
   stopped at the device check with a clear message; the same exam works in Chrome and Edge;
   an exam without screen sharing works in all four.
 
+## Live exam room
+
+`e2e/exam-group-room.spec.ts` runs three candidates and an examiner against a real LiveKit
+server: each candidate publishes camera, microphone and screen; the test asks the media
+server what each may do (publish only, no names, examiner hidden); the examiner sees every
+tile play, opens one with sound and goes back to all; one candidate leaves full screen and
+returns in time, one does not and is ended, asks for a new sitting, and HR gives one.
+
+```bash
+livekit-server --dev --bind 127.0.0.1 --keys "APIe2e: <a secret of 32+ characters>"
+# API started with CANDOR_LIVEKIT_URL=ws://127.0.0.1:7880 and the same key and secret
+cd web && CANDOR_DEV_PASSWORD=… CANDOR_LIVEKIT_API_KEY=APIe2e \
+  CANDOR_LIVEKIT_API_SECRET=… E2E_LIVEKIT_HTTP=http://127.0.0.1:7880 \
+  npx playwright test exam-group-room
+```
+
+Run it against a production build (`next build && next start`): in development React
+mounts the exam page twice, and the first unmount stops the screen share (as on `main`).
+Passed on 18 Dec 2026 (Chrome, macOS, LiveKit 1.14.1).
+
 ## Written exams: what has not been run
 
 `e2e/exam.spec.ts` (the candidate journey in a browser, including "nothing sent before

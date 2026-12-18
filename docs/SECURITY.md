@@ -208,6 +208,30 @@ Candidate cookies last 6 hours. A running sitting ends at its server deadline, e
 every request and by a sweep every few seconds. A sitting never started is closed when the
 exam closes or its link lapses.
 
+### Live exam room
+- Room tokens are short-lived (15 minutes by default) HS256 tokens signed on the server
+  with `CANDOR_LIVEKIT_API_SECRET` (at least 32 characters; never sent to a browser or
+  logged). A candidate token is bound to its exam's room, may publish only camera,
+  microphone and screen, and may not subscribe or send data, so a candidate cannot see,
+  hear or message anyone. It is issued only to a running sitting whose agreement includes
+  the live room. Identities are opaque (`c-<sitting id>`, `x-<user id>-<random>`); no names
+  or emails travel to the media server.
+- Examiner tokens are for HR and admins of the exam's organisation only, receive only and
+  are hidden. Joining the room and opening a candidate are written to the audit log.
+- The media server sees the media in transit (it is an SFU). Choose a provider you trust
+  with it; nothing is recorded by Candor.
+
+### The return rule and re-sits
+- Leaving and coming back are reported by the page with ids, so a retried report counts
+  once; the countdown and the end are decided on the server, by a conditional update, so a
+  return and the end arriving together resolve one way only (tested on PostgreSQL). A
+  return is refused while the screen share is still stopped. While away, the paper and
+  answer saves are refused.
+- A new sitting can be given once per ended sitting, by HR of the same organisation, with a
+  reason that passes the wording guardrail; a conditional update makes a double grant give
+  one sitting (tested on PostgreSQL). It is refused for archived or closed exams and erased
+  candidates, and audited.
+
 ### Not done yet
 - The nonce-based content security policy (Phase 7). Phase 8 did not change the policy.
 - Spreadsheet exports prefix cells that start with `=`, `+`, `-` or `@` so they are not run
