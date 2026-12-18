@@ -155,8 +155,11 @@ class Sitter:
                 assert self.image("/api/candidate/exam/identity").status_code == 200
             elif st == "device_check":
                 d = dict(GOOD_DEVICE)
-                if self.portal()["safeguards"]["camera_evidence"] != "none":
+                sg = self.portal()["safeguards"]
+                if sg["camera_evidence"] != "none" or sg.get("group_room"):
                     d["camera"] = {"status": "ok"}
+                if sg.get("group_room"):
+                    d["microphone"] = {"status": "ok"}
                 assert self.post("/api/candidate/exam/device-check", d).status_code == 200
             elif st == "screen_share":
                 r = self.post("/api/candidate/exam/screen", {"surface": "monitor"})

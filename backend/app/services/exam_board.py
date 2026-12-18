@@ -184,6 +184,13 @@ def row(db: Session, es: ExamSession, now: datetime | None = None) -> SittingRow
             int((e.details or {}).get("count", 1)) for e in events if e.type in BLOCK_EVENTS
         ),
         needs_examiner=bool(clock["needs_examiner"]),
+        away_reason=clock["away_reason"] if es.state in (S.ACTIVE, S.INTERRUPTED) else None,
+        away_until=clock["away_until"] if es.state in (S.ACTIVE, S.INTERRUPTED) else None,
+        termination=es.termination if es.state == S.TERMINATED else None,
+        resit_requested_at=es.resit_requested_at,
+        resit_note=es.resit_note,
+        resit_session_id=es.resit_session_id,
+        resit_of_id=es.resit_of_id,
         last_event=event_out(last) if last else None,
         invitation_email=str(invitation.status) if invitation else None,
         started_at=es.started_at,

@@ -22,7 +22,9 @@ else is marked **not verified**.
 | Keep a tamper-evident record of what happened and who looked at it | Prove misconduct. Every event is a reason to look, never proof |
 
 No event is turned into a judgement, no score of a candidate's conduct exists, and nothing
-rejects a candidate automatically.
+rejects a candidate automatically. One rule ends a sitting by itself: the optional
+**10-second return rule** (below). It ends the sitting; it does not decide anything about
+the candidate, and HR can give a new sitting.
 
 ## By safeguard
 
@@ -120,6 +122,48 @@ rejects a candidate automatically.
   withdrawn: it cannot be delivered honestly.
 - What remains possible is what the app check already does: noticing a **listed** recording
   or streaming program by its name. That is not available in exams yet (next section).
+
+### Live exam room
+- Every candidate's camera, microphone and shared screen go to a LiveKit media server, and
+  examiners watch them all on one page. Candidates cannot see or hear each other or the
+  examiners: their room token lets them send and never receive, and the examiners are
+  hidden. *Verified end to end with a local LiveKit server and three candidates in Chrome
+  (`e2e/exam-group-room.spec.ts`), which also asks the media server what each participant
+  is allowed.*
+- The room needs a media server that the candidates' and examiners' browsers can reach over
+  WebRTC. A Cloudflare quick tunnel carries the web page but **not** the media; use LiveKit
+  Cloud or a server with open UDP ports. Without one, the safeguard cannot be switched on.
+- Video is kept small (360p camera, the screen at what the network allows) so a room of
+  many candidates stays usable; the examiner's page receives low-resolution tiles and the
+  full picture only for the candidate opened. Room sizes beyond a few candidates are
+  **not verified**: they depend on the media server plan and the examiner's connection.
+- Nothing is recorded. The room is live only; snapshots remain the stored evidence.
+- Sound: examiners hear only the candidate they opened, or the ones they choose to listen
+  to, so a room of many microphones is not played at once. Opening a candidate and
+  switching on their sound are audited; the media server would deliver any microphone to
+  an examiner's page, so the audit relies on Candor's own page reporting it.
+- Candidates' browsers are told by the media server who else is connected: a count and
+  opaque sitting ids, never a name or any media.
+- When a sitting ends (handed in, time up, ended by the return rule or revoked), the server
+  removes the candidate from the room. An examiner whose access is taken away stays
+  connected until they leave the page (the media server renews a connected participant's
+  token); new joins are refused at once.
+
+### 10-second return rule
+- When the exam page goes into the background, leaves full screen, loses focus, or the
+  screen share, camera or microphone stops, the questions are hidden and a countdown
+  starts. Coming back within 10 seconds (fixed: it is the time the agreement states)
+  carries on with nothing lost. Otherwise the sitting ends and the candidate sees why; answers already saved are
+  kept and marked.
+- **The server decides**, from the page's reports and its own clock: a page that stops
+  reporting (closed, crashed, offline) is ended by the sweep once the time plus 3 seconds
+  of network slack has passed. A page that never reports leaving cannot be caught: the
+  browser APIs are the only signal (see "Full screen, tab and focus").
+- The same events come from a system dialog, a notification or a second monitor as from
+  deliberately switching away. The countdown, the warning before Start and the re-sit
+  request exist because of that: an ended sitting is a reason to look, never proof.
+- A candidate whose sitting ended can ask HR for a new sitting once. HR decides, with a
+  reason, and the new sitting is separate; the ended one and its record stay as they were.
 
 ## Not in this build
 

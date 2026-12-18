@@ -152,6 +152,8 @@ class ExamState(StrEnum):
     DECLINED = "declined"
     WITHDRAWN = "withdrawn"
     REVOKED = "revoked"
+    # Ended by the 10-second return rule: the candidate left the exam and did not come back.
+    TERMINATED = "terminated"
 
 
 class JobStatus(StrEnum):

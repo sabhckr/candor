@@ -40,12 +40,20 @@ export function ExamsPage() {
       ) : exams.length === 0 ? (
         <div className="card p-8 text-center text-sm text-muted">No exams yet.</div>
       ) : (
-        <ul className="grid gap-4 md:grid-cols-2">
+        <ul className="stagger grid gap-4 md:grid-cols-2">
           {exams.map((e) => (
-            <li key={e.id} className="card p-5">
+            <li key={e.id} className="lift card p-5">
               <Link href={`/dashboard/exams/${e.id}`} className="font-display text-xl hover:underline">{e.title}</Link>
               <p className="mt-1 text-sm text-ink-2">{e.job_title}</p>
-              <Link href={`/dashboard/exams/${e.id}/board`} className="mt-2 inline-block text-sm text-accent hover:underline">Candidates and live board →</Link>
+              <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                <Link href={`/dashboard/exams/${e.id}/board`} className="text-accent hover:underline">Candidates and live board →</Link>
+                {e.safeguards.group_room && (
+                  <Link href={`/dashboard/exams/${e.id}/room`} className="inline-flex items-center gap-1.5 text-accent hover:underline">
+                    <span className="live-dot inline-block size-1.5 rounded-full bg-danger" aria-hidden="true" />
+                    Live exam room →
+                  </Link>
+                )}
+              </p>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 <Badge>{e.question_count} questions</Badge>
                 <Badge>{e.duration_minutes} min</Badge>

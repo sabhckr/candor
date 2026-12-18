@@ -8,6 +8,8 @@ import { Countdown, crossedMark, formatRemaining, spokenRemaining, type ServerCl
 import { EventReporter } from "@/lib/exam/events";
 import { enterFullscreen, installFocusMonitor, leaveFullscreen } from "@/lib/exam/focus";
 import { installCopyBlock } from "@/lib/exam/guard";
+import { AWAY_TEXT, awayReason, readPresence, secondsLeft, type AwayReason, type Needs } from "@/lib/exam/presence";
+import { CandidateRoom, type RoomStatus } from "@/lib/exam/room-media";
 import { startScreenShare, type ScreenShare } from "@/lib/exam/screen";
 import { SnapshotTaker } from "@/lib/exam/snapshots";
 import { ExamSocket, type ExamPush } from "@/lib/exam/socket";
@@ -20,7 +22,11 @@ interface Question {
   marks: number;
 }
 
-type Beat = { state: string; clock: ServerClock };
+type Beat = { state: string; clock: ServerClock | null };
+
+function eventId(): string {
+  return crypto.randomUUID().replaceAll("-", "");
+}
 
 function retryable(e: unknown): SendResult {
   if (e instanceof ApiError && (e.status === 0 || e.status >= 500 || e.status === 429)) return "retry";
@@ -32,7 +38,9 @@ export function monitoringSummary(p: ExamPortal): string[] {
   const g = p.safeguards;
   const out = ["answers and timing"];
   if (g.fullscreen) out.push("full screen and page exits");
-  if (g.screen_share) out.push("screen shared live (not recorded)");
+  if (g.group_room) out.push("camera, microphone and screen live to examiners (not recorded)");
+  else if (g.screen_share) out.push("screen shared live (not recorded)");
+  if (g.exit_rule) out.push("10-second return rule");
   if (g.copy_block) out.push("copy and paste blocked");
   if (g.camera_evidence === "snapshots") {
     const every = (g.snapshot_interval_s ?? 120) / 60;
@@ -77,6 +85,30 @@ export function ExamRoom({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The 10-second return rule. The server keeps the countdown; `until` is when it ends on
+  // this computer's clock, worked out from the time left the server reported.
+  const rule = Boolean(g.exit_rule);
+  const group = Boolean(g.group_room);
+  const waived = portal.waived ?? [];
+  const needs: Needs = {
+    fullscreen: Boolean(g.fullscreen),
+    screen: Boolean(g.screen_share) && !waived.includes("screen_share"),
+    camera: group && !waived.includes("device_check"),
+    microphone: group && !waived.includes("device_check"),
+  };
+  const [away, setAway] = useState<{ reason: AwayReason; until: number } | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [roomStatus, setRoomStatus] = useState<RoomStatus>("connecting");
+  const [devices, setDevices] = useState({ camera: true, microphone: true });
+  const awayRef = useRef<{ reason: AwayReason; until: number } | null>(null);
+  // What the page holds right now. The screen is filled in when the exam starts below.
+  const media = useRef({ screen: false, camera: !needs.camera, microphone: !needs.microphone });
+  const inflight = useRef(false);
+  const lastPoke = useRef(0);
+  const checkTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const check = useRef<() => void>(() => undefined);
+  const liveRoom = useRef<CandidateRoom | null>(null);
+  const selfView = useRef<HTMLVideoElement>(null);
 
   const countdown = useRef(new Countdown());
   const stopAll = useRef<() => void>(() => undefined);
@@ -92,6 +124,12 @@ export function ExamRoom({
     setRemaining(countdown.current.remainingMs());
     setPaused(clock.paused);
     setNeedsExaminer(Boolean(clock.needs_examiner));
+    const next =
+      clock.away_reason && typeof clock.away_remaining_ms === "number"
+        ? { reason: clock.away_reason as AwayReason, until: Date.now() + clock.away_remaining_ms }
+        : null;
+    awayRef.current = next;
+    setAway(next);
   }, []);
 
   const finish = useCallback(() => {
@@ -145,17 +183,20 @@ export function ExamRoom({
 
   const shareStopped = useCallback(async () => {
     shareRef.current = null;
+    media.current.screen = false;
+    void liveRoom.current?.setScreen(null);
     for (const pc of peers.current.values()) pc.close();
     peers.current.clear();
     setWatchers(0);
-    setPaused(true);
+    // Under the 10-second return rule the exam does not pause: the countdown starts.
+    if (!rule) setPaused(true);
     try {
       const p = await api<ExamPortal>("/api/candidate/exam/screen/stopped", { method: "POST" });
       if (p.clock) applyClock(p.clock as unknown as ServerClock);
     } catch {
       // The pause is shown either way; the server learns of it on the next heartbeat.
     }
-  }, [applyClock, shareRef]);
+  }, [applyClock, shareRef, rule]);
 
   /** An examiner opened this candidate's row and asked to watch the shared screen, live. */
   async function onRtc(from: string, data: Record<string, unknown>) {
@@ -185,15 +226,79 @@ export function ExamRoom({
     }
   }
 
+  // Compare what the page can see with what the server last said, and report the
+  // difference: leaving starts the countdown, coming back stops it.
+  useEffect(() => {
+    check.current = () => {
+      if (!rule || ended.current || inflight.current) return;
+      const reason = awayReason(readPresence(media.current), needs);
+      const isAway = awayRef.current !== null;
+      if (reason && !isAway) {
+        inflight.current = true;
+        api<Beat>("/api/candidate/exam/away", {
+          method: "POST",
+          body: { reason, event_id: eventId() },
+          keepalive: reason === "hidden",
+        })
+          .then((b) => (b.clock ? applyClock(b.clock) : finish()))
+          .catch((e) => {
+            if (e instanceof ApiError && e.status === 409) finish();
+          })
+          .finally(() => {
+            inflight.current = false;
+          });
+      } else if (!reason && isAway) {
+        inflight.current = true;
+        api<Beat>("/api/candidate/exam/back", { method: "POST", body: { event_id: eventId() } })
+          .then(async (b) => {
+            if (!b.clock) return finish();
+            applyClock(b.clock);
+            if (questions.length === 0) await reloadPaper();
+          })
+          .catch(() => undefined) // still away (e.g. the screen is not shared yet)
+          .finally(() => {
+            inflight.current = false;
+          });
+      }
+    };
+  });
+
+  /** One button that does whatever is needed to return: share the screen, full screen, or
+   * turn the camera and microphone on again. Runs from the candidate's click. */
+  async function returnToExam() {
+    setError("");
+    const reason = awayReason(readPresence(media.current), needs);
+    if (reason === "screen_share") return shareAgain();
+    if (reason === "camera" || reason === "microphone") {
+      await liveRoom.current?.openDevices();
+    }
+    if (needs.fullscreen && document.fullscreenElement === null) await enterFullscreen();
+    window.focus();
+    check.current();
+  }
+
   // Everything that runs for the length of the exam starts here and stops in `stopAll`.
   useEffect(() => {
     applyClock(initialPaper.clock as unknown as ServerClock);
+    media.current.screen = shareRef.current !== null;
     reporter.start();
     const tick = setInterval(() => {
       const now = countdown.current.remainingMs();
       if (crossedMark(lastShown.current, now) !== null) setSpoken(spokenRemaining(now));
       lastShown.current = now;
       setRemaining(now);
+      const t = Date.now();
+      setNowMs(t);
+      // The 10 seconds are up: ask the server, which ends the sitting; the reply says so.
+      const a = awayRef.current;
+      if (a && t > a.until + 500 && t - lastPoke.current > 2000) {
+        lastPoke.current = t;
+        api<Beat>("/api/candidate/exam/heartbeat", { method: "POST" })
+          .then((b) => (b.clock ? applyClock(b.clock) : finish()))
+          .catch((e) => {
+            if (e instanceof ApiError && e.status === 409) finish();
+          });
+      }
     }, 500);
 
     const onPush = (msg: ExamPush) => {
@@ -205,7 +310,8 @@ export function ExamRoom({
     const sock = new ExamSocket(csrf, portal.heartbeat_seconds, onPush, async () => {
       try {
         const beat = await api<Beat>("/api/candidate/exam/heartbeat", { method: "POST" });
-        applyClock(beat.clock);
+        if (beat.clock) applyClock(beat.clock);
+        else finish();
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) finish();
       }
@@ -244,9 +350,49 @@ export function ExamRoom({
       );
       void snaps.start(g.snapshot_interval_s ?? 120);
     }
-    // The page was reloaded: the browser dropped the share, so the exam pauses until the
-    // candidate shares again.
-    const reshare = g.screen_share && shareRef.current === null ? setTimeout(() => void shareStopped(), 0) : null;
+    // The page was reloaded: the browser dropped the share, so the exam pauses (or, under
+    // the return rule, the countdown starts) until the candidate shares again. Not when the
+    // hiring team allowed this sitting to go without a shared screen.
+    const reshare = needs.screen && shareRef.current === null ? setTimeout(() => void shareStopped(), 0) : null;
+
+    // The 10-second return rule: watch everything that can take the exam out of view, and
+    // tell the server at once. Hiding the page is reported straight away, as the page may
+    // stop running; the rest after a short settle, so a flicker is not reported.
+    const schedule = (delay = 300) => {
+      if (!rule) return;
+      if (checkTimer.current) clearTimeout(checkTimer.current);
+      checkTimer.current = setTimeout(() => check.current(), delay);
+    };
+    const onHide = () => (document.visibilityState === "hidden" ? check.current() : schedule());
+    const onAny = () => schedule();
+    if (rule) {
+      document.addEventListener("visibilitychange", onHide);
+      document.addEventListener("fullscreenchange", onAny);
+      window.addEventListener("blur", onAny);
+      window.addEventListener("focus", onAny);
+      window.addEventListener("pagehide", onHide);
+    }
+    const watch = rule ? setInterval(() => check.current(), 1000) : null;
+    if (rule) schedule(0);
+
+    // The live exam room: camera, microphone and the shared screen go to the examiners.
+    if (group) {
+      const r = new CandidateRoom({
+        token: () => api<{ url: string; token: string }>("/api/candidate/exam/room-token", { method: "POST" }),
+        onStatus: setRoomStatus,
+        onDevices: (d) => {
+          media.current.camera = d.camera || !needs.camera;
+          media.current.microphone = d.microphone || !needs.microphone;
+          setDevices(d);
+          const cam = liveRoom.current?.cameraTrack;
+          if (cam && selfView.current) cam.attach(selfView.current);
+          schedule(0);
+        },
+        onEvent: (type) => reporter.report(type),
+      });
+      liveRoom.current = r;
+      void r.start().then(() => r.setScreen(shareRef.current?.stream.getVideoTracks()[0] ?? null));
+    }
     const online = () => queue.retryNow();
     window.addEventListener("online", online);
     // Closing or reloading the page while answers are still unsent would lose them.
@@ -258,6 +404,15 @@ export function ExamRoom({
     stopAll.current = () => {
       clearInterval(tick);
       if (reshare) clearTimeout(reshare);
+      if (watch) clearInterval(watch);
+      if (checkTimer.current) clearTimeout(checkTimer.current);
+      document.removeEventListener("visibilitychange", onHide);
+      document.removeEventListener("fullscreenchange", onAny);
+      window.removeEventListener("blur", onAny);
+      window.removeEventListener("focus", onAny);
+      window.removeEventListener("pagehide", onHide);
+      liveRoom.current?.stop();
+      liveRoom.current = null;
       sock.stop();
       reporter.stop();
       queue.dispose();
@@ -300,9 +455,12 @@ export function ExamRoom({
       try {
         const p = await api<ExamPortal>("/api/candidate/exam/screen", { method: "POST", body: { surface: s.surface } });
         shareRef.current = s;
+        media.current.screen = true;
+        void liveRoom.current?.setScreen(s.stream.getVideoTracks()[0] ?? null);
         if (p.clock) applyClock(p.clock as unknown as ServerClock);
         if (g.fullscreen) await enterFullscreen();
         await reloadPaper();
+        check.current();
       } catch (e) {
         s.stop();
         setError(e instanceof Error ? e.message : "Could not resume");
@@ -356,6 +514,26 @@ export function ExamRoom({
         <p className="bg-ok-soft px-5 py-1.5 text-xs font-medium text-ok">
           <span aria-hidden="true">● </span>Monitoring active: {monitoringSummary(portal).join(" · ")}
         </p>
+        {group && (
+          <div role="status" className="flex items-center gap-3 bg-ink px-5 py-1.5 text-xs font-medium text-white">
+            <video ref={selfView} muted playsInline aria-label="Your camera, as the examiners see it" className="h-9 w-12 rounded bg-black object-cover" />
+            <span className={cx("inline-block size-2 rounded-full", roomStatus === "live" ? "live-dot bg-danger" : "bg-white/50")} aria-hidden="true" />
+            <span>
+              {roomStatus === "live"
+                ? "Live in the exam room: examiners can see your camera and screen and hear your microphone. Nothing is recorded."
+                : roomStatus === "offline"
+                  ? "Not connected to the exam room. Trying again…"
+                  : roomStatus === "reconnecting"
+                    ? "Reconnecting to the exam room…"
+                    : "Joining the exam room…"}
+            </span>
+            {(!devices.camera || !devices.microphone) && (
+              <button type="button" className="ml-auto rounded-md bg-white/15 px-2 py-1 hover:bg-white/25" onClick={() => void liveRoom.current?.openDevices()}>
+                Turn {!devices.camera && !devices.microphone ? "camera and microphone" : !devices.camera ? "camera" : "microphone"} on again
+              </button>
+            )}
+          </div>
+        )}
         {watchers > 0 && (
           <p role="status" className="bg-accent px-5 py-1.5 text-xs font-medium text-white">
             <span aria-hidden="true">● </span>An examiner is watching your screen. It is live and not recorded.
@@ -366,7 +544,11 @@ export function ExamRoom({
 
       <ErrorText>{error}</ErrorText>
 
-      {paused ? (
+      {rule && away ? (
+        <section className="card p-6 text-sm text-muted" aria-hidden="true">
+          The questions are hidden until you return to the exam.
+        </section>
+      ) : paused ? (
         <section role="alert" className="card space-y-3 p-6">
           <h2 className="font-display text-2xl">Screen sharing stopped</h2>
           {needsExaminer ? (
@@ -451,7 +633,18 @@ export function ExamRoom({
         <p className="text-sm text-muted" aria-busy="true">Loading your questions…</p>
       )}
 
-      {outOfFullscreen && !paused && (
+      {rule && away && (
+        <AwayOverlay
+          reason={away.reason}
+          seconds={secondsLeft(away.until, nowMs)}
+          total={portal.exit_grace_seconds ?? 10}
+          busy={busy}
+          onReturn={() => void returnToExam()}
+          error={error}
+        />
+      )}
+
+      {outOfFullscreen && !paused && !rule && (
         <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-warn-soft px-4 py-3 text-sm">
           <span>This exam runs in full screen. You have left full screen; it has been noted with the time.</span>
           <Button variant="secondary" onClick={() => void enterFullscreen()}>Return to full screen</Button>
@@ -477,6 +670,66 @@ export function ExamRoom({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** The 10-second return rule's countdown. It covers the page, says what happened and offers
+ * the one button that fixes it. The server ends the sitting when the time is up. */
+function AwayOverlay({
+  reason,
+  seconds,
+  total,
+  busy,
+  onReturn,
+  error,
+}: {
+  reason: AwayReason;
+  seconds: number;
+  total: number;
+  busy: boolean;
+  onReturn: () => void;
+  error: string;
+}) {
+  const t = AWAY_TEXT[reason];
+  const r = 44;
+  const c = 2 * Math.PI * r;
+  const frac = total > 0 ? Math.min(1, seconds / total) : 0;
+  return (
+    <div role="alertdialog" aria-modal="true" aria-labelledby="away-title" aria-describedby="away-body" className="fade-in fixed inset-0 z-40 grid place-items-center bg-ink/80 p-5 backdrop-blur-sm">
+      <div className="pop-in card w-full max-w-md space-y-4 p-7 text-center">
+        <svg viewBox="0 0 100 100" className="mx-auto size-28" aria-hidden="true">
+          <circle cx="50" cy="50" r={r} className="fill-none stroke-sunken" strokeWidth="8" />
+          <circle
+            cx="50"
+            cy="50"
+            r={r}
+            className="countdown-ring fill-none stroke-danger"
+            strokeWidth="8"
+            strokeLinecap="round"
+            strokeDasharray={c}
+            strokeDashoffset={c * (1 - frac)}
+            transform="rotate(-90 50 50)"
+          />
+          <text x="50" y="58" textAnchor="middle" className="fill-ink font-display text-[28px] font-semibold tabular">
+            {seconds}
+          </text>
+        </svg>
+        <h2 id="away-title" className="font-display text-2xl">Come back to your exam</h2>
+        <p id="away-body" className="text-ink-2">
+          {t.what} The questions are hidden.{" "}
+          {seconds > 0
+            ? `You have ${seconds} ${seconds === 1 ? "second" : "seconds"} to return, or your exam ends and you cannot restart it yourself.`
+            : "Time is up. Ending your exam…"}
+        </p>
+        <p className="sr-only" aria-live="assertive">{seconds > 0 && seconds % 5 === 0 ? `${seconds} seconds left` : ""}</p>
+        <ErrorText>{error}</ErrorText>
+        {seconds > 0 && (
+          <Button busy={busy} autoFocus className="w-full" onClick={onReturn}>
+            {t.fix}
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

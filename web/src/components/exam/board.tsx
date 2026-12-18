@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { ExamTabs } from "@/components/exam/exam-tabs";
 import { Badge, Button, cx, ErrorText, formatWhen } from "@/components/ui";
 import { api, type Candidate, type CandidateImport, type Exam, type SittingRow } from "@/lib/api";
 import { canManageHiring, useStaffSession } from "@/lib/staff-session";
@@ -23,6 +24,8 @@ const CHIP_TONE: Record<string, Tone> = {
   withdrawn: "warn",
   revoked: "neutral",
   not_started: "neutral",
+  away: "danger",
+  left_exam: "danger",
 };
 const WORD: Record<string, string> = {
   agreed: "Agreed", declined: "Declined", withdrawn: "Withdrawn", pending: "…",
@@ -38,7 +41,7 @@ const EXCEPTION_FOR: Record<string, "identity" | "device_check" | "screen_share"
 
 type Action =
   | { kind: "exception"; row: SittingRow; check: "identity" | "device_check" | "screen_share" }
-  | { kind: "allow-continue" | "revoke"; row: SittingRow }
+  | { kind: "allow-continue" | "revoke" | "resit"; row: SittingRow }
   | { kind: "add-time"; row: SittingRow };
 
 const time = (iso: string | null | undefined) => (iso ? formatWhen(iso, { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "–");
@@ -190,10 +193,10 @@ export function ExamBoard() {
   if (!allowed) return <p className="text-sm text-muted">The live board is available to HR and admins.</p>;
 
   return (
-    <div className="space-y-6">
+    <div className="page-in space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <Link href={`/dashboard/exams/${id}`} className="text-sm text-ink-2 hover:underline">← Exam settings</Link>
+          <Link href="/dashboard/exams" className="text-sm text-ink-2 hover:underline">← Exams</Link>
           <h1 className="mt-2 font-display text-4xl">{exam?.title ?? "Exam"}</h1>
           <p className="mt-2 flex items-center gap-2 text-sm text-ink-2">
             <Badge tone={live ? "ok" : "neutral"}>{live ? "Live" : "Reconnecting…"}</Badge>
@@ -204,8 +207,9 @@ export function ExamBoard() {
           Download results (Excel)
         </a>
       </div>
+      <ExamTabs id={id} groupRoom={Boolean(exam?.safeguards.group_room)} />
       <ErrorText>{error}</ErrorText>
-      {note && <p role="status" className="rounded-lg bg-ok-soft px-3 py-2 text-sm text-ok">{note}</p>}
+      {note && <p role="status" className="fade-in rounded-lg bg-ok-soft px-3 py-2 text-sm text-ok">{note}</p>}
       {link && (
         <div role="status" className="card space-y-2 p-4 text-sm">
           <p>Private link for <strong>{link.name}</strong>. It is shown once, and earlier links for this candidate no longer work.</p>
@@ -250,6 +254,19 @@ export function ExamBoard() {
                     <td className="px-3 py-2">
                       <Badge tone={CHIP_TONE[r.chip] ?? "neutral"}>{r.chip_label}</Badge>
                       {r.needs_examiner && <span className="mt-1 block text-xs text-danger">Waiting for you to allow continuing</span>}
+                      {r.termination && (
+                        <span className="mt-1 block text-xs text-muted">
+                          {LEFT_HOW[String(r.termination.reason)] ?? "Left the exam"} at {time(String(r.termination.left_at))}
+                        </span>
+                      )}
+                      {r.resit_of_id && <span className="mt-1 block text-xs text-muted">New sitting (re-sit)</span>}
+                      {r.resit_session_id ? (
+                        <span className="mt-1 block text-xs text-ok">New sitting given</span>
+                      ) : r.resit_requested_at ? (
+                        <span className="mt-1 block max-w-56 text-xs text-warn">
+                          Asked for a new sitting{r.resit_note ? `: “${r.resit_note}”` : ""}
+                        </span>
+                      ) : null}
                       {r.invitation_email && PRE_START.includes(r.state) && <span className="mt-1 block text-xs text-muted">Invitation email: {r.invitation_email}</span>}
                     </td>
                     <td className="px-3 py-2">{WORD[r.consent]}</td>
@@ -284,7 +301,8 @@ export function ExamBoard() {
                             }}>Copy a link</RowButton>
                           </>
                         )}
-                        {!["completed", "revoked", "submitted", "expired"].includes(r.state) && <RowButton onClick={() => setAction({ kind: "revoke", row: r })}>Revoke</RowButton>}
+                        {r.state === "terminated" && !r.resit_session_id && <RowButton onClick={() => setAction({ kind: "resit", row: r })}>Give a new sitting</RowButton>}
+                        {!["completed", "revoked", "submitted", "expired", "terminated"].includes(r.state) && <RowButton onClick={() => setAction({ kind: "revoke", row: r })}>Revoke</RowButton>}
                       </div>
                     </td>
                   </tr>
@@ -296,8 +314,8 @@ export function ExamBoard() {
       </section>
 
       {watching && (
-        <div role="dialog" aria-modal="true" aria-labelledby="watch-title" className="fixed inset-0 z-30 grid place-items-center bg-ink/60 p-5">
-          <div className="card w-full max-w-5xl space-y-3 p-4">
+        <div role="dialog" aria-modal="true" aria-labelledby="watch-title" className="fade-in fixed inset-0 z-30 grid place-items-center bg-ink/60 p-5">
+          <div className="pop-in card w-full max-w-5xl space-y-3 p-4">
             <div className="flex items-center justify-between gap-3">
               <h2 id="watch-title" className="font-display text-xl">{watching.candidate_name}: shared screen, live</h2>
               <Button variant="secondary" autoFocus onClick={stopWatching}>Stop watching</Button>
@@ -313,8 +331,14 @@ export function ExamBoard() {
         const ok =
           action.kind === "exception" ? await run(`/api/exam-sittings/${sid}/exception`, { check: action.check, reason })
           : action.kind === "add-time" ? await run(`/api/exam-sittings/${sid}/add-time`, { minutes, reason })
-          : await run(`/api/exam-sittings/${sid}/${action.kind}`, { reason });
-        if (ok) setAction(null);
+          : await run(`/api/exam-sittings/${sid}/${action.kind}`, action.kind === "resit" ? { reason, send_invitation: true } : { reason });
+        if (ok) {
+          setAction(null);
+          if (action.kind === "resit") {
+            setNote(`A new sitting was given to ${action.row.candidate_name}. Their new link is being emailed.`);
+            load();
+          }
+        }
       }} />}
     </div>
   );
@@ -333,6 +357,16 @@ const ACTION_TEXT: Record<Action["kind"], [string, string]> = {
   "allow-continue": ["Allow the exam to continue?", "The pause time for this exam was used up. The candidate still has to share their screen again."],
   "add-time": ["Add time to this exam?", "For an honest technical problem. The minutes and your reason are kept in the audit log."],
   revoke: ["Revoke this sitting?", "The candidate's link stops working and a running exam ends at once. This cannot be undone."],
+  resit: ["Give this candidate a new sitting?", "Their ended sitting and its record stay as they are. A new, separate sitting is created and its link is emailed to them. Your reason is kept in the audit log."],
+};
+
+const LEFT_HOW: Record<string, string> = {
+  fullscreen: "Left full screen",
+  hidden: "Exam hidden or minimised",
+  focus: "Another window in front",
+  screen_share: "Screen sharing stopped",
+  camera: "Camera stopped",
+  microphone: "Microphone stopped",
 };
 
 function ReasonDialog({ action, onClose, onDone }: { action: Action; onClose: () => void; onDone: (reason: string, minutes: number) => Promise<void> }) {
@@ -349,8 +383,8 @@ function ReasonDialog({ action, onClose, onDone }: { action: Action; onClose: ()
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby="reason-title" className="fixed inset-0 z-30 grid place-items-center bg-ink/40 p-5">
-      <form onSubmit={submit} className="card w-full max-w-md space-y-4 p-6">
+    <div role="dialog" aria-modal="true" aria-labelledby="reason-title" className="fade-in fixed inset-0 z-30 grid place-items-center bg-ink/40 p-5">
+      <form onSubmit={submit} className="pop-in card w-full max-w-md space-y-4 p-6">
         <h2 id="reason-title" className="font-display text-2xl">{title}</h2>
         <p className="text-sm text-ink-2">{action.row.candidate_name}. {help}</p>
         {action.kind === "add-time" && (

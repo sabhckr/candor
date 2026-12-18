@@ -105,7 +105,12 @@ function messageFrom(body: unknown, status: number): string {
 
 export async function api<T>(
   path: string,
-  init: { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown } = {},
+  init: {
+    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+    body?: unknown;
+    /** Let the request finish even if the page is being hidden or closed. */
+    keepalive?: boolean;
+  } = {},
 ): Promise<T> {
   const method = init.method ?? "GET";
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -119,6 +124,7 @@ export async function api<T>(
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       credentials: "same-origin",
       cache: "no-store",
+      ...(init.keepalive ? { keepalive: true } : {}),
     });
   } catch {
     throw new ApiError(0, "Can't reach Candor. Check your connection and try again.");

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { ExamTabs } from "@/components/exam/exam-tabs";
 import { Badge, Button, cx, ErrorText, NotYetBuilt } from "@/components/ui";
 import { api, type Exam, type Job, type Question, type Safeguards } from "@/lib/api";
 import {
@@ -11,6 +12,7 @@ import {
   fixedTotal,
   perTopicTotal,
   SAFEGUARD_SWITCHES,
+  switchSafeguard,
   shortTopics,
   SNAPSHOT_INTERVALS,
   toExamIn,
@@ -105,6 +107,15 @@ export function ExamEditor({ existing = false }: { existing?: boolean }) {
     }
   }, [allowed, id]);
 
+  // Whether a media server is set up, asked once the live room is switched on.
+  const wantsRoom = Boolean(draft?.safeguards.group_room);
+  const [roomAvailable, setRoomAvailable] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!wantsRoom || roomAvailable !== null) return;
+    api<{ available: boolean }>("/api/exam-room/status")
+      .then((r) => setRoomAvailable(r.available))
+      .catch(() => undefined);
+  }, [wantsRoom, roomAvailable]);
   const topics = useMemo(() => [...new Set(bank.filter((q) => !q.archived).map((q) => q.topic))].sort(), [bank]);
   const byId = useMemo(() => new Map(bank.map((q) => [q.id, q])), [bank]);
   const pinned = useMemo(() => new Map((exam?.questions ?? []).map((q) => [q.question_id, q])), [exam]);
@@ -176,7 +187,7 @@ export function ExamEditor({ existing = false }: { existing?: boolean }) {
   }
 
   return (
-    <form onSubmit={submit} className="space-y-8">
+    <form onSubmit={submit} className="page-in space-y-8">
       <div>
         <Link href="/dashboard/exams" className="text-sm text-ink-2 hover:underline">← Exams</Link>
         <h1 className="mt-2 font-display text-4xl">{id ? d.title || "Exam" : "New exam"}</h1>
@@ -189,6 +200,7 @@ export function ExamEditor({ existing = false }: { existing?: boolean }) {
           </p>
         )}
       </div>
+      {id && <ExamTabs id={id} groupRoom={Boolean(exam?.safeguards.group_room)} />}
 
       <fieldset disabled={archived} className="space-y-8">
         <section className="card space-y-5 p-6">
@@ -382,12 +394,19 @@ export function ExamEditor({ existing = false }: { existing?: boolean }) {
               const on = d.safeguards[s.key] ?? false;
               return (
                 <label key={s.key} className={cx("flex cursor-pointer gap-3 rounded-xl border p-3 text-sm", on ? "border-accent bg-accent-soft/50" : "border-line hover:bg-sunken/50")}>
-                  <input type="checkbox" name="safeguards" value={s.key} className="mt-0.5 accent-[var(--color-accent)]" checked={on} onChange={(e) => setGuard({ [s.key]: e.target.checked })} />
+                  <input type="checkbox" name="safeguards" value={s.key} className="mt-0.5 accent-[var(--color-accent)]" checked={on} onChange={(e) => set({ safeguards: switchSafeguard(d.safeguards, s.key, e.target.checked) })} />
                   <span><span className="font-medium">{s.label}</span><span className="block text-muted">{s.help}</span></span>
                 </label>
               );
             })}
           </div>
+          {d.safeguards.group_room && roomAvailable === false && (
+            <p role="status" className="rounded-xl border border-line bg-warn-soft px-4 py-3 text-sm text-ink">
+              <strong>No media server is set up yet.</strong> The live exam room is saved with the exam, but
+              candidates cannot be invited until your administrator sets CANDOR_LIVEKIT_URL,
+              CANDOR_LIVEKIT_API_KEY and CANDOR_LIVEKIT_API_SECRET.
+            </p>
+          )}
           {(d.safeguards.helper || d.safeguards.camera_evidence === "video") && (
             <NotYetBuilt title="Desktop helper and video recording in exams">
               These two are saved with the exam but are not available for exams yet. Candidates cannot be

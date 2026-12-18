@@ -83,6 +83,18 @@ class Settings(BaseSettings):
     # Total time a sitting's clock may be stopped for screen-share pauses.
     exam_pause_allowance_seconds: int = 300
     exam_heartbeat_seconds: int = 12
+    # The 10-second return rule (fixed at 10 s, the time the agreement states).
+    # Slack for the request that reports the return to reach the server.
+    exam_exit_network_slack_seconds: int = Field(default=3, ge=0, le=30)
+
+    # ---- live exam room (LiveKit media server)
+    # The browser-facing URL (wss://...), and the API key and secret that sign access
+    # tokens. All three, or none: without them the live exam room cannot be switched on.
+    livekit_url: str | None = None
+    livekit_api_key: str | None = None
+    livekit_api_secret: SecretStr | None = None
+    # Lifetime of a room access token. The media server renews it for connected browsers.
+    livekit_token_minutes: int = Field(default=15, ge=2, le=120)
     # No heartbeat for this long is recorded as "connection lost".
     exam_connection_lost_seconds: int = 40
     # A sitting that never started is closed this long after its invitation expires; one
@@ -114,6 +126,21 @@ class Settings(BaseSettings):
             if self.email_backend != "smtp":
                 # The file and console backends write one-time links where others can read.
                 raise ValueError("CANDOR_EMAIL_BACKEND must be smtp in production")
+        lk = (self.livekit_url, self.livekit_api_key, self.livekit_api_secret)
+        if any(lk) and not all(lk):
+            raise ValueError(
+                "set all of CANDOR_LIVEKIT_URL, CANDOR_LIVEKIT_API_KEY and "
+                "CANDOR_LIVEKIT_API_SECRET, or none of them"
+            )
+        if self.livekit_url:
+            allowed = ("wss://",) if self.environment == "production" else ("wss://", "ws://")
+            if not self.livekit_url.startswith(allowed):
+                raise ValueError("CANDOR_LIVEKIT_URL must start with wss://")
+        if (
+            self.livekit_api_secret is not None
+            and len(self.livekit_api_secret.get_secret_value()) < 32
+        ):
+            raise ValueError("CANDOR_LIVEKIT_API_SECRET must be at least 32 characters")
         if self.email_backend == "smtp" and not self.smtp_host:
             raise ValueError("CANDOR_SMTP_HOST must be set when CANDOR_EMAIL_BACKEND is smtp")
         return self

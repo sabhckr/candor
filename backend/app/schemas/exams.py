@@ -105,6 +105,18 @@ class Safeguards(BaseModel):
     snapshot_interval_s: Literal[60, 120, 300] = 120
     identity: bool = False
     email_approval: bool = True
+    # Live exam room: camera, microphone and the shared screen go live to examiners.
+    group_room: bool = False
+    # 10-second return rule: leaving the exam for longer ends the sitting.
+    exit_rule: bool = False
+
+    @model_validator(mode="after")
+    def _room_and_rule_need_their_parts(self) -> Safeguards:
+        if self.group_room and not self.screen_share:
+            raise ValueError("the live exam room shares the screen: switch on screen sharing")
+        if self.exit_rule and not self.fullscreen:
+            raise ValueError("the 10-second return rule needs full screen: switch it on")
+        return self
 
     @model_validator(mode="after")
     def _helper_apps_from_published_list(self) -> Safeguards:
@@ -314,6 +326,15 @@ class SittingRowOut(BaseModel):
     focus_changes: int
     blocked_attempts: int
     needs_examiner: bool
+    # The 10-second return rule: away from the exam right now, and why a sitting ended.
+    away_reason: str | None = None
+    away_until: datetime | None = None
+    termination: dict[str, object] | None = None
+    # Re-sits: asked for by the candidate, given by HR, and the sitting this one replaces.
+    resit_requested_at: datetime | None = None
+    resit_note: str | None = None
+    resit_session_id: uuid.UUID | None = None
+    resit_of_id: uuid.UUID | None = None
     last_event: EventOut | None
     invitation_email: str | None
     started_at: datetime | None
@@ -395,6 +416,45 @@ class ExamPortalOut(BaseModel):
     ended_reason: str | None
     # For the live, never-recorded view of the shared screen an examiner may open.
     ice_servers: list[dict[str, object]] = Field(default_factory=list)
+    # The 10-second return rule and the live exam room.
+    exit_grace_seconds: int = 10
+    termination: dict[str, object] | None = None
+    resit_requested_at: datetime | None = None
+    resit_given: bool = False
+
+
+class RoomTokenOut(BaseModel):
+    """Where and how to join the live exam room. The token is short-lived."""
+
+    url: str
+    token: str
+    # For examiners: the prefix candidate identities carry in the room.
+    candidate_prefix: str = ""
+
+
+class AwayIn(BaseModel):
+    reason: Literal["fullscreen", "hidden", "focus", "screen_share", "camera", "microphone"]
+    event_id: EventId
+    client_at: datetime | None = None
+
+
+class BackIn(BaseModel):
+    event_id: EventId
+
+
+class ResitRequestIn(BaseModel):
+    note: Annotated[str, StringConstraints(max_length=1000)] = ""
+
+
+class ResitIn(BaseModel):
+    reason: Reason
+    send_invitation: bool = True
+
+
+class FocusIn(BaseModel):
+    session_id: uuid.UUID
+    # False: opened with sound; True: sound switched on from the grid.
+    listen: bool = False
 
 
 class PaperOut(BaseModel):
@@ -429,6 +489,8 @@ class ExamDeviceCheckIn(BaseModel):
     network: dict[str, str | float | int | None] = Field(max_length=8)
     # Present only when the exam uses the camera; the check never opens it otherwise.
     camera: dict[str, str | float | int | None] | None = Field(default=None, max_length=8)
+    # Present only for the live exam room, which sends the microphone to examiners.
+    microphone: dict[str, str | float | int | None] | None = Field(default=None, max_length=8)
 
 
 class ScreenIn(BaseModel):

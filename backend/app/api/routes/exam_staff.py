@@ -57,14 +57,17 @@ from app.schemas.exams import (
     CandidateImportOut,
     EventOut,
     ExceptionIn,
+    FocusIn,
     IdentityReviewIn,
     LinkOut,
     ReasonIn,
     ReportOut,
+    ResitIn,
     ReviewIn,
+    RoomTokenOut,
     SittingRowOut,
 )
-from app.services import audit, evidence, exam_board, exam_reports, exam_runtime
+from app.services import audit, evidence, exam_board, exam_reports, exam_runtime, livekit
 from app.services import exam_sessions as sessions
 from app.services.categories import check_wording
 from app.services.email import queue_email
@@ -78,6 +81,13 @@ HR = Depends(require_roles(*HR_ROLES))
 NOT_BUILT = (
     "This exam uses safeguards that are not in this build yet ({what}). Switch them off in "
     "the exam's settings before inviting candidates."
+)
+
+
+NO_ROOM_SERVER = (
+    "This exam uses the live exam room, and no media server is set up for this Candor yet. "
+    "Ask your administrator to set CANDOR_LIVEKIT_URL, CANDOR_LIVEKIT_API_KEY and "
+    "CANDOR_LIVEKIT_API_SECRET, or switch the live room off in the exam's settings."
 )
 
 
@@ -182,6 +192,8 @@ def _check_built(exam: Exam) -> None:
         missing.append("video recording")
     if missing:
         raise HTTPException(status.HTTP_409_CONFLICT, NOT_BUILT.format(what=" and ".join(missing)))
+    if sg.group_room and not livekit.configured():
+        raise HTTPException(status.HTTP_409_CONFLICT, NO_ROOM_SERVER)
 
 
 @router.post("/exams/{exam_id}/assign", response_model=AssignOut)
@@ -268,7 +280,90 @@ def create_link(
     return LinkOut(url=f"{base}/join#{token}", expires_at=inv.expires_at)
 
 
+# ------------------------------------------------------------------ the live exam room
+
+
+@router.get("/exam-room/status")
+def room_status(ctx: StaffContext = HR) -> dict[str, bool]:
+    """Whether a media server is set up, so the exam settings can say so up front."""
+    return {"available": livekit.configured()}
+
+
+@router.post(
+    "/exams/{exam_id}/room-token",
+    response_model=RoomTokenOut,
+    dependencies=[Depends(rate_limit("room-token", 30))],
+)
+def staff_room_token(
+    exam_id: uuid.UUID, ctx: StaffContext = HR, db: Session = Depends(get_db)
+) -> RoomTokenOut:
+    """Join the live exam room to supervise. Receive-only and hidden from candidates. Every
+    join is written to the audit log."""
+    exam = _exam(db, ctx, exam_id)
+    if exam.archived_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam is archived")
+    if not sessions.safeguards_of(exam).group_room:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam does not use the live room")
+    if not livekit.configured():
+        raise HTTPException(status.HTTP_409_CONFLICT, NO_ROOM_SERVER)
+    token = livekit.examiner_token(exam.id, ctx.user.id)
+    audit.record(
+        db,
+        org_id=exam.org_id,
+        actor_type=ActorType.USER,
+        actor_id=ctx.user.id,
+        action="exam.room_joined",
+        target_type="exam",
+        target_id=exam.id,
+    )
+    db.commit()
+    return RoomTokenOut(
+        url=get_settings().livekit_url or "",
+        token=token,
+        candidate_prefix=livekit.CANDIDATE_PREFIX,
+    )
+
+
+@router.post(
+    "/exams/{exam_id}/room/focus",
+    status_code=204,
+    dependencies=[Depends(rate_limit("room-focus", 120))],
+)
+def room_focus(
+    exam_id: uuid.UUID, body: FocusIn, ctx: StaffContext = HR, db: Session = Depends(get_db)
+) -> None:
+    """An examiner opened one candidate in the live room, or switched on their sound in the
+    grid. Audited, either way."""
+    exam = _exam(db, ctx, exam_id)
+    es = _sitting(db, ctx, body.session_id)
+    if es.exam_id != exam.id:
+        raise _not_found()
+    _audit(
+        db, ctx, es, "exam.room_candidate_heard" if body.listen else "exam.room_candidate_opened"
+    )
+    db.commit()
+
+
 # ------------------------------------------------------------------ examiner actions
+
+
+@router.post("/exam-sittings/{session_id}/resit", response_model=SittingRowOut)
+def give_resit(
+    session_id: uuid.UUID, body: ResitIn, ctx: StaffContext = HR, db: Session = Depends(get_db)
+) -> SittingRowOut:
+    """Give a new, separate sitting to a candidate whose sitting the 10-second return rule
+    ended. The ended sitting and its record stay unchanged. Optionally emails the new link."""
+    es = _sitting(db, ctx, session_id)
+    check_wording(body.reason, what="the reason")
+    # The same check as giving any sitting: nothing that cannot run is handed out.
+    _check_built(sessions.exam_of(db, es))
+    new = sessions.grant_resit(db, es, ctx.user, body.reason)
+    if body.send_invitation:
+        iv = db.get(Interview, new.interview_id)
+        if iv is not None:
+            queue_email(db, interview=iv, template="exam_invitation", created_by=ctx.user.id)
+    db.commit()
+    return exam_board.row(db, new)
 
 
 @router.post("/exam-sittings/{session_id}/exception", response_model=SittingRowOut)
@@ -578,7 +673,7 @@ async def board_socket(ws: WebSocket, exam_id: uuid.UUID) -> None:
             .order_by(SessionEvent.id.desc())
             .limit(1)
         )
-        if last not in ("screen_share_started", "screen_share_resumed"):
+        if last not in ("screen_share_started", "screen_share_resumed", "screen_share_restarted"):
             return None
         _audit_watch(db, es.id, iv.candidate_id, "exam.screen_watch_started")
         return es.id, iv.candidate_id

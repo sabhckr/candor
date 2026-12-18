@@ -111,4 +111,84 @@ html {
   .tabular {
     font-variant-numeric: tabular-nums;
   }
+
+  /* Motion: short and quiet. Switched off by the reduced-motion rule above. */
+  .page-in {
+    animation: page-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  .fade-in {
+    animation: fade-in 160ms ease-out both;
+  }
+  .pop-in {
+    animation: pop-in 200ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  }
+  .lift {
+    transition:
+      transform 140ms ease,
+      box-shadow 140ms ease,
+      border-color 140ms ease;
+  }
+  .lift:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-pop);
+  }
+  .live-dot {
+    animation: live-pulse 1.6s ease-in-out infinite;
+  }
+  .countdown-ring {
+    transition: stroke-dashoffset 480ms linear;
+  }
+  .stagger > * {
+    animation: page-in 240ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  .stagger > *:nth-child(2) {
+    animation-delay: 30ms;
+  }
+  .stagger > *:nth-child(3) {
+    animation-delay: 60ms;
+  }
+  .stagger > *:nth-child(4) {
+    animation-delay: 90ms;
+  }
+  .stagger > *:nth-child(n + 5) {
+    animation-delay: 120ms;
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
 }

@@ -53,6 +53,8 @@ def test_exam_agreement_lists_only_what_is_switched_on():
         "camera_evidence": "snapshots",
         "identity": True,
         "email_approval": True,
+        "group_room": True,
+        "exit_rule": True,
     }
     scopes = exam_scopes_for(all_on)
     assert set(scopes) == set(EXAM_SCOPES) - {"exam_video"}

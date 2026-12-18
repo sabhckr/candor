@@ -38,7 +38,7 @@ from app.models import MonitoringNotice
 from app.schemas import NoticeOut
 from app.services.app_list import APP_LIST_VERSION, agreement_summary
 
-CURRENT_VERSION = "2026-12.5"
+CURRENT_VERSION = "2026-12.6"
 
 NOTICE_BODY: dict[str, Any] = {
     "format": "consolidated",
@@ -193,7 +193,8 @@ NOTICE_BODY: dict[str, Any] = {
             "full screen, when its tab is hidden and when its window loses focus, with the "
             "time each lasted. Nothing about what you switched to is seen or sent.",
             "purpose": "So reviewers know when the exam page was not in front. You are "
-            "shown a button to return to full screen; nothing else happens.",
+            "shown a button to return to full screen. Unless your exam also uses the "
+            "10-second return rule below, nothing else happens.",
         },
         {
             "key": "exam_screen_share",
@@ -205,6 +206,30 @@ NOTICE_BODY: dict[str, Any] = {
             "stops and whether a whole screen was shared. If sharing stops, the exam pauses "
             "until you share again.",
             "purpose": "So an examiner can see your screen, as they could in an exam room.",
+        },
+        {
+            "key": "exam_group_room",
+            "exam": True,
+            "title": "Live exam room",
+            "what": "During the exam your camera, your microphone and your shared screen are "
+            "sent live to the hiring team's examiners, as in a video call. Examiners can see "
+            "every candidate at once and can open one candidate to see and hear them. Other "
+            "candidates cannot see or hear you, and you cannot see or hear them or the "
+            "examiners. Nothing is recorded. Candor notes when you join and leave the room.",
+            "purpose": "So examiners can supervise the exam live, as they could in an exam hall.",
+        },
+        {
+            "key": "exam_exit_rule",
+            "exam": True,
+            "title": "10-second return rule",
+            "what": "If, while the exam is running, you leave full screen, hide or minimise "
+            "the exam, switch to another window, or stop sharing your screen, camera or "
+            "microphone, the questions are hidden and you have 10 seconds to come back. If "
+            "you do not, your exam ends: your answers so far are kept, and you cannot "
+            "continue or restart it yourself. You are told what happened and when. You can "
+            "then ask the hiring team for a new sitting, and a person decides.",
+            "purpose": "So every candidate sits the exam under the same conditions. Ending "
+            "the exam is not a hiring decision; people review every sitting.",
         },
         {
             "key": "exam_copy_block",
@@ -461,6 +486,8 @@ def exam_scopes_for(safeguards: dict[str, Any]) -> list[str]:
         "exam_identity": bool(safeguards.get("identity")),
         "exam_fullscreen": bool(safeguards.get("fullscreen")),
         "exam_screen_share": bool(safeguards.get("screen_share")),
+        "exam_group_room": bool(safeguards.get("group_room")),
+        "exam_exit_rule": bool(safeguards.get("exit_rule")),
         "exam_copy_block": bool(safeguards.get("copy_block")),
         "exam_watermark": bool(safeguards.get("watermark")),
         "exam_app_check": bool(safeguards.get("helper")),

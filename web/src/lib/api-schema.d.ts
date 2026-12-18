@@ -598,6 +598,89 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/exam-room/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Room Status
+         * @description Whether a media server is set up, so the exam settings can say so up front.
+         */
+        get: operations["room_status_api_exam_room_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exams/{exam_id}/room-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Staff Room Token
+         * @description Join the live exam room to supervise. Receive-only and hidden from candidates. Every
+         *     join is written to the audit log.
+         */
+        post: operations["staff_room_token_api_exams__exam_id__room_token_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exams/{exam_id}/room/focus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Room Focus
+         * @description An examiner opened one candidate in the live room, or switched on their sound in the
+         *     grid. Audited, either way.
+         */
+        post: operations["room_focus_api_exams__exam_id__room_focus_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exam-sittings/{session_id}/resit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give Resit
+         * @description Give a new, separate sitting to a candidate whose sitting the 10-second return rule
+         *     ended. The ended sitting and its record stay unchanged. Optionally emails the new link.
+         */
+        post: operations["give_resit_api_exam_sittings__session_id__resit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/exam-sittings/{session_id}/exception": {
         parameters: {
             query?: never;
@@ -1027,6 +1110,90 @@ export interface paths {
         put?: never;
         /** Ingest Events */
         post: operations["ingest_events_api_candidate_exam_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/away": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Left Exam
+         * @description The candidate's page reports, at once, that the exam is no longer in front: full
+         *     screen left, page hidden, focus lost, or a shared screen, camera or microphone stopped.
+         *     The questions are hidden and the server's countdown starts.
+         */
+        post: operations["left_exam_api_candidate_exam_away_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Returned
+         * @description The candidate is back in the exam. In time, the questions return; too late, the
+         *     sitting has already ended and the reply says so.
+         */
+        post: operations["returned_api_candidate_exam_back_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/resit-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resit Request
+         * @description Ask the hiring team for a new sitting after the return rule ended this one.
+         */
+        post: operations["resit_request_api_candidate_exam_resit_request_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/room-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Room Token
+         * @description A short-lived token to send camera, microphone and screen to the live exam room. The
+         *     token allows publishing only: the candidate receives nothing from the room.
+         */
+        post: operations["room_token_api_candidate_exam_room_token_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1844,6 +2011,23 @@ export interface components {
              */
             created_at: string;
         };
+        /** AwayIn */
+        AwayIn: {
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "fullscreen" | "hidden" | "focus" | "screen_share" | "camera" | "microphone";
+            /** Event Id */
+            event_id: string;
+            /** Client At */
+            client_at?: string | null;
+        };
+        /** BackIn */
+        BackIn: {
+            /** Event Id */
+            event_id: string;
+        };
         /** BrowserResult */
         BrowserResult: {
             /** Webrtc */
@@ -2363,6 +2547,10 @@ export interface components {
             camera?: {
                 [key: string]: string | number | null;
             } | null;
+            /** Microphone */
+            microphone?: {
+                [key: string]: string | number | null;
+            } | null;
         };
         /** ExamIn */
         ExamIn: {
@@ -2516,6 +2704,22 @@ export interface components {
             ice_servers?: {
                 [key: string]: unknown;
             }[];
+            /**
+             * Exit Grace Seconds
+             * @default 10
+             */
+            exit_grace_seconds: number;
+            /** Termination */
+            termination?: {
+                [key: string]: unknown;
+            } | null;
+            /** Resit Requested At */
+            resit_requested_at?: string | null;
+            /**
+             * Resit Given
+             * @default false
+             */
+            resit_given: boolean;
         };
         /** ExamQuestionOut */
         ExamQuestionOut: {
@@ -2609,6 +2813,19 @@ export interface components {
             check: "identity" | "device_check" | "screen_share";
             /** Reason */
             reason: string;
+        };
+        /** FocusIn */
+        FocusIn: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /**
+             * Listen
+             * @default false
+             */
+            listen: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -3289,6 +3506,24 @@ export interface components {
          * @enum {string}
          */
         RequestStatus: "open" | "acknowledged" | "resolved";
+        /** ResitIn */
+        ResitIn: {
+            /** Reason */
+            reason: string;
+            /**
+             * Send Invitation
+             * @default true
+             */
+            send_invitation: boolean;
+        };
+        /** ResitRequestIn */
+        ResitRequestIn: {
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
         /**
          * ReviewStatus
          * @enum {string}
@@ -3299,6 +3534,21 @@ export interface components {
          * @enum {string}
          */
         Role: "org_admin" | "hr_manager" | "interviewer";
+        /**
+         * RoomTokenOut
+         * @description Where and how to join the live exam room. The token is short-lived.
+         */
+        RoomTokenOut: {
+            /** Url */
+            url: string;
+            /** Token */
+            token: string;
+            /**
+             * Candidate Prefix
+             * @default
+             */
+            candidate_prefix: string;
+        };
         /**
          * Safeguards
          * @description The safeguards switched on for one exam. The candidate's agreement lists exactly
@@ -3350,6 +3600,16 @@ export interface components {
              * @default true
              */
             email_approval: boolean;
+            /**
+             * Group Room
+             * @default false
+             */
+            group_room: boolean;
+            /**
+             * Exit Rule
+             * @default false
+             */
+            exit_rule: boolean;
         };
         /** ScreenIn */
         ScreenIn: {
@@ -3482,6 +3742,22 @@ export interface components {
             blocked_attempts: number;
             /** Needs Examiner */
             needs_examiner: boolean;
+            /** Away Reason */
+            away_reason?: string | null;
+            /** Away Until */
+            away_until?: string | null;
+            /** Termination */
+            termination?: {
+                [key: string]: unknown;
+            } | null;
+            /** Resit Requested At */
+            resit_requested_at?: string | null;
+            /** Resit Note */
+            resit_note?: string | null;
+            /** Resit Session Id */
+            resit_session_id?: string | null;
+            /** Resit Of Id */
+            resit_of_id?: string | null;
             last_event: components["schemas"]["EventOut"] | null;
             /** Invitation Email */
             invitation_email: string | null;
@@ -4769,6 +5045,127 @@ export interface operations {
             };
         };
     };
+    room_status_api_exam_room_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+        };
+    };
+    staff_room_token_api_exams__exam_id__room_token_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exam_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomTokenOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    room_focus_api_exams__exam_id__room_focus_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exam_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FocusIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    give_resit_api_exam_sittings__session_id__resit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResitIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SittingRowOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     allow_exception_api_exam_sittings__session_id__exception_post: {
         parameters: {
             query?: never;
@@ -5471,6 +5868,129 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    left_exam_api_candidate_exam_away_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AwayIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    returned_api_candidate_exam_back_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resit_request_api_candidate_exam_resit_request_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResitRequestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamPortalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    room_token_api_candidate_exam_room_token_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomTokenOut"];
                 };
             };
         };
