@@ -541,8 +541,9 @@ def test_a_deadline_inside_the_network_slack_ends_by_time_whenever_the_sweep_run
     assert es.state == ExamState.COMPLETED and es.termination is None
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def removed(monkeypatch):
+    """No test reaches a real media server: removals are recorded here instead."""
     from app.services import livekit
 
     calls: list[tuple[str, str]] = []
