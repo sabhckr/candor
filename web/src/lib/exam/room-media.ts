@@ -15,6 +15,11 @@ import {
   type LocalTrack,
 } from "livekit-client";
 
+/** Publishing problems go to the console (no personal data), and the page carries on. */
+const warn = (what: string) => (e: unknown) => {
+  console.warn(`[candor] could not send the ${what} to the exam room:`, e instanceof Error ? e.message : e);
+};
+
 export type RoomStatus = "connecting" | "live" | "reconnecting" | "offline";
 
 export interface RoomCallbacks {
@@ -152,10 +157,10 @@ export class CandidateRoom {
       if (pub.track) await p.unpublishTrack(pub.track, false).catch(() => undefined);
     }
     if (this.live(this.camera)) {
-      await p.publishTrack(this.camera as LocalVideoTrack, { source: Track.Source.Camera, simulcast: true }).catch(() => undefined);
+      await p.publishTrack(this.camera as LocalVideoTrack, { source: Track.Source.Camera, simulcast: true }).catch(warn("camera"));
     }
     if (this.live(this.microphone)) {
-      await p.publishTrack(this.microphone as LocalAudioTrack, { source: Track.Source.Microphone }).catch(() => undefined);
+      await p.publishTrack(this.microphone as LocalAudioTrack, { source: Track.Source.Microphone }).catch(warn("microphone"));
     }
     if (this.screen && this.screen.readyState === "live") await this.publishScreen(room, this.screen);
   }
@@ -163,6 +168,6 @@ export class CandidateRoom {
   private async publishScreen(room: Room, track: MediaStreamTrack): Promise<void> {
     await room.localParticipant
       .publishTrack(track, { source: Track.Source.ScreenShare, simulcast: true, name: "screen" })
-      .catch(() => undefined);
+      .catch(warn("screen"));
   }
 }
