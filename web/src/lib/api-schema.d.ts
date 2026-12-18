@@ -2598,6 +2598,8 @@ export interface components {
              */
             shuffle_options: boolean;
             safeguards?: components["schemas"]["Safeguards"];
+            /** Expected Updated At */
+            expected_updated_at?: string | null;
         };
         /** ExamOut */
         ExamOut: {

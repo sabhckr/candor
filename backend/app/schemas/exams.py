@@ -149,6 +149,10 @@ class ExamIn(BaseModel):
     shuffle_questions: bool = True
     shuffle_options: bool = True
     safeguards: Safeguards = Field(default_factory=Safeguards)
+    # When editing: the `updated_at` of the exam as the editor last loaded it. If the exam
+    # changed since (another person, or another tab), the save is refused rather than
+    # silently putting older settings back. Ignored when creating.
+    expected_updated_at: datetime | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> ExamIn:

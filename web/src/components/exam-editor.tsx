@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ExamTabs } from "@/components/exam/exam-tabs";
 import { Badge, Button, cx, ErrorText, NotYetBuilt } from "@/components/ui";
-import { api, type Exam, type Job, type Question, type Safeguards } from "@/lib/api";
+import { api, ApiError, type Exam, type Job, type Question, type Safeguards } from "@/lib/api";
 import {
   CAMERA_EVIDENCE,
   DEFAULT_SAFEGUARDS,
@@ -86,6 +86,8 @@ export function ExamEditor({ existing = false }: { existing?: boolean }) {
   const [topicFilter, setTopicFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The exam was saved elsewhere since this page loaded it: offer to load the latest.
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
   const [saved, setSaved] = useState(false);
 
   const allowed = canManageHiring(session);
@@ -156,7 +158,9 @@ export function ExamEditor({ existing = false }: { existing?: boolean }) {
     try {
       const result = await api<Exam>(id ? `/api/exams/${id}` : "/api/exams", {
         method: id ? "PUT" : "POST",
-        body: toExamIn(d),
+        // When editing, say which version this page started from, so a page left open
+        // with older settings cannot silently overwrite a newer save.
+        body: id && exam ? { ...toExamIn(d), expected_updated_at: exam.updated_at } : toExamIn(d),
       });
       if (!id) {
         router.replace(`/dashboard/exams/${result.id}`);
@@ -166,7 +170,27 @@ export function ExamEditor({ existing = false }: { existing?: boolean }) {
       setDraft(draftFrom(result));
       setSaved(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save");
+      if (err instanceof ApiError && err.status === 409 && err.message.startsWith("this exam was changed elsewhere")) {
+        setChangedElsewhere(true);
+      } else {
+        setError(err instanceof Error ? err.message : "Could not save");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadLatest() {
+    if (!id) return;
+    setBusy(true);
+    try {
+      const latest = await api<Exam>(`/api/exams/${id}`);
+      setExam(latest);
+      setDraft(draftFrom(latest));
+      setChangedElsewhere(false);
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load the exam");
     } finally {
       setBusy(false);
     }
@@ -456,6 +480,16 @@ export function ExamEditor({ existing = false }: { existing?: boolean }) {
       </fieldset>
 
       <ErrorText>{error}</ErrorText>
+      {changedElsewhere && (
+        <div role="alert" className="fade-in space-y-2 rounded-xl border border-line bg-warn-soft px-4 py-3 text-sm">
+          <p className="font-medium">This exam was changed elsewhere after you opened this page.</p>
+          <p className="text-ink-2">
+            Someone else, or another tab of yours, saved newer settings. Nothing was saved from this page, so the newer
+            settings are kept. Load them, then make your change again.
+          </p>
+          <Button type="button" busy={busy} onClick={() => void loadLatest()}>Load the latest settings</Button>
+        </div>
+      )}
       {saved && <p role="status" className="rounded-lg bg-ok-soft px-3 py-2 text-sm text-ok">Saved.</p>}
       {!archived && (
         <div className="flex flex-wrap gap-2">
