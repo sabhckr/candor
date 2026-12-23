@@ -93,7 +93,7 @@ class SmtpProvider:
             )
         else:
             client = smtplib.SMTP(s.smtp_host, s.smtp_port, local_hostname=helo, timeout=20)
-        with client:
+        try:
             if s.smtp_security == "starttls":
                 client.starttls(context=context)
             if s.smtp_username and s.smtp_password:
@@ -102,6 +102,10 @@ class SmtpProvider:
                 client.send_message(mime)
             except smtplib.SMTPRecipientsRefused as exc:
                 raise RecipientRefused(str(exc)[:200]) from exc
+        finally:
+            # Only closes the connection. A failed goodbye after the server has accepted the
+            # email is not a failure to send: raising it would send the email again.
+            client.close()
 
 
 def get_provider() -> Provider:
@@ -176,14 +180,27 @@ RESEND_AFTER = timedelta(seconds=60)
 def refuse_if_just_sent(db: Session, interview_id: uuid.UUID, template: str) -> None:
     """One request, one email: a second press within a minute is refused with the reason,
     because a second email would also stop the link in the first one working."""
-    # Two presses at the same moment are checked one after the other.
-    db.execute(select(Interview.id).where(Interview.id == interview_id).with_for_update())
+    # Two presses at the same moment are checked one after the other. `key_share` lets this
+    # pass while an email is being sent (its new link refers to the same interview row).
+    db.execute(
+        select(Interview.id).where(Interview.id == interview_id).with_for_update(key_share=True)
+    )
     last = latest_email(db, interview_id, template)
-    if (
-        last is not None
-        and last.status in (EmailStatus.QUEUED, EmailStatus.SENT)
-        and utcnow() - as_utc(last.created_at) < RESEND_AFTER
-    ):
+    if last is None or last.status not in (EmailStatus.QUEUED, EmailStatus.SENT):
+        return
+    # `_send` holds the email's row while it talks to the mail server: a locked row means
+    # the email is going out right now. Otherwise it stays ours until the caller commits.
+    being_sent = (
+        db.scalar(
+            select(EmailMessage.id)
+            .where(EmailMessage.id == last.id)
+            .with_for_update(skip_locked=True)
+        )
+        is None
+    )
+    # An email that had to wait counts from when it was sent, not from when it was asked for.
+    since = as_utc(last.sent_at or last.created_at)
+    if being_sent or utcnow() - since < RESEND_AFTER:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             "an email was sent less than a minute ago. Check the inbox and the spam folder "
@@ -283,7 +300,8 @@ def _compose(db: Session, em: EmailMessage, iv: Interview) -> tuple[str, str]:
 
 @jobs.handler("email.send")
 def _send(db: Session, payload: dict[str, Any], attempt: int, max_attempts: int) -> None:
-    em = db.get(EmailMessage, uuid.UUID(payload["email_id"]))
+    # Locked until it is sent and recorded, so a newer request cannot replace it half-way.
+    em = db.get(EmailMessage, uuid.UUID(payload["email_id"]), with_for_update=True)
     if em is None or em.status != EmailStatus.QUEUED:
         return
     iv = db.get(Interview, em.interview_id) if em.interview_id else None
