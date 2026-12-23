@@ -1,0 +1,18 @@
+# Candor's own two services plus Redis. The database, secrets, public address and image
+# versions come from an overlay (overlays/local, overlays/production).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - api.yaml
+  - web.yaml
+  - redis.yaml
+  - network.yaml
+configMapGenerator:
+  - name: candor-config
+    literals:
+      - CANDOR_REDIS_URL=redis://redis:6379/0
+      - CANDOR_MEDIA_DIR=/data
+      - CANDOR_JOBS_INLINE=true
+      - CANDOR_TRANSCRIPTION_ENABLED=false
+labels:
+  - pairs: { app.kubernetes.io/part-of: candor }

@@ -1,0 +1,87 @@
+# The API. ONE replica, on purpose: live exam and interview events use an in-memory bus, so
+# a second copy would leave examiners and candidates on different servers without each
+# other's updates (docs/ARCHITECTURE.md, "Fan-out caveat"). "Recreate" stops the old copy
+# before the new one starts, for the same reason: a release is a short interruption, so
+# do not release while an exam is running.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: api }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  revisionHistoryLimit: 5
+  selector: { matchLabels: { app: api } }
+  template:
+    metadata: { labels: { app: api } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext: &pod_security
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        # Safe to repeat: with nothing new it does nothing. A failure stops the release.
+        - name: migrate
+          image: candor-api
+          command: ["alembic", "upgrade", "head"]
+          envFrom: &env
+            - configMapRef: { name: candor-config }
+            - secretRef: { name: candor-secrets }
+          securityContext: &locked_down
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 384Mi } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      containers:
+        - name: api
+          image: candor-api
+          ports: [{ name: http, containerPort: 8000 }]
+          envFrom: *env
+          securityContext: *locked_down
+          # Startup allows two minutes. Readiness checks the database; liveness only checks
+          # that the process answers, so a database outage does not restart the API (and
+          # drop live rooms) on top.
+          startupProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: "/api/health/probe?kb=1", port: http }
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 1Gi } }
+          volumeMounts:
+            - { name: media, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: media
+          persistentVolumeClaim: { claimName: media }
+        - name: tmp
+          emptyDir: { sizeLimit: 2Gi }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: api }
+spec:
+  selector: { app: api }
+  ports: [{ name: http, port: 8000, targetPort: http }]
+---
+# Encrypted recordings, snapshots and identity photos. Backups of this volume must be
+# deleted within 7 days (docs/LIMITATIONS.md), or evidence outlives its deletion.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: media }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 20Gi } }

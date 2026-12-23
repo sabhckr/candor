@@ -71,6 +71,8 @@ Open <http://localhost:3100> and sign in as `hr@sample.candor.test` with the
 `CANDOR_DEV_PASSWORD` from `backend/.env`. Schedule an interview, create an invitation
 link, and open it in a private window to go through the candidate flow.
 
+Docker, Kubernetes, Jenkins and releases: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
 For a real organisation (no sample data):
 
 ```bash
@@ -105,7 +107,8 @@ Details, including the PostgreSQL run and what each suite covers, are in
 * Only the candidate's microphone is transcribed.
 * A normal website cannot see other tabs or applications, block extensions, or scan
   devices. Candor does not claim to.
-* `docker-compose.yml` and the Dockerfiles have not been run yet.
+* The production Kubernetes overlay and its release step have not been run on a real cluster
+  yet. Compose and the local cluster have.
 
 ## Contributors
 

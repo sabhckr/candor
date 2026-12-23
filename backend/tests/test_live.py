@@ -389,6 +389,10 @@ def test_measurements_reach_staff_and_rules_fire(client, org_setup, db):
         assert obs["provenance"] == "detected"
         assert obs["title"] == "Face not in view for 6 s"
         assert obs["t_ms"] == 1000 and obs["end_ms"] == 7000
+        # The audio was sent last: staff see it only after it is stored, so wait for that
+        # rather than look in the database while it may still be on its way.
+        while until(staff, "signal")["kind"] != "audio":
+            pass
     assert db.scalar(select(SignalSample).where(SignalSample.kind == "audio")) is not None
 
 

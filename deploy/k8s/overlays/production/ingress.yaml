@@ -1,0 +1,18 @@
+# HTTPS is required: browsers allow camera, microphone and screen sharing only over it.
+# The certificate comes from cert-manager (a ClusterIssuer called "letsencrypt"). Set
+# ingressClassName if the cluster has no default ingress controller. The controller must
+# allow WebSockets and connections of an hour or more, and set X-Forwarded-For itself.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: candor
+  annotations: { cert-manager.io/cluster-issuer: letsencrypt }
+spec:
+  tls: [{ hosts: [candor.example.com], secretName: candor-tls }]
+  rules:
+    - host: candor.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: web, port: { name: http } } }

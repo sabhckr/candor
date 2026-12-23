@@ -1,48 +1,68 @@
-# Local full stack. NOTE: written but not yet run. Docker was not available on the
-# machine this was developed on. See docs/ROADMAP.md (Phase 7).
+# The whole stack on one machine, for development and for trying a release:
+#   scripts/docker-env.sh                 # writes .env with random secrets, once
+#   docker compose up --build --wait
+#   docker compose exec api python -m app.devseed     # sample organisation
+# Then open http://localhost:3500. See docs/DEPLOYMENT.md.
+name: candor
+
 services:
   postgres:
-    image: postgres:17
+    image: postgres:17-alpine
     environment:
       POSTGRES_DB: candor
       POSTGRES_USER: candor
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/docker-env.sh first}
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U candor"]
-      interval: 5s
+      test: ["CMD-SHELL", "pg_isready -U candor -h 127.0.0.1"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
 
   redis:
-    image: redis:7
+    image: redis:7-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
 
   migrate:
+    image: candor-api:${CANDOR_IMAGE_TAG:-local}
     build: ./backend
     command: ["alembic", "upgrade", "head"]
     environment: &api_env
-      CANDOR_ENVIRONMENT: ${CANDOR_ENVIRONMENT:-development}
+      CANDOR_ENVIRONMENT: development
       CANDOR_DATABASE_URL: postgresql+psycopg://candor:${POSTGRES_PASSWORD}@postgres/candor
       CANDOR_REDIS_URL: redis://redis:6379/0
-      CANDOR_SECRET_KEY: ${CANDOR_SECRET_KEY:?set CANDOR_SECRET_KEY}
-      CANDOR_PUBLIC_WEB_URL: ${CANDOR_PUBLIC_WEB_URL:-http://localhost:3000}
-      CANDOR_ALLOWED_ORIGINS: ${CANDOR_PUBLIC_WEB_URL:-http://localhost:3000}
-      CANDOR_COOKIE_SECURE: ${CANDOR_COOKIE_SECURE:-false}
+      CANDOR_SECRET_KEY: ${CANDOR_SECRET_KEY:?run scripts/docker-env.sh first}
+      CANDOR_DEV_PASSWORD: ${CANDOR_DEV_PASSWORD:-}
+      CANDOR_PUBLIC_WEB_URL: http://localhost:${CANDOR_WEB_PORT:-3500}
+      CANDOR_ALLOWED_ORIGINS: http://localhost:${CANDOR_WEB_PORT:-3500}
+      CANDOR_EMAIL_OUTBOX_DIR: /data/outbox
+      CANDOR_TRANSCRIPTION_ENABLED: ${CANDOR_TRANSCRIPTION_ENABLED:-false}
     depends_on:
       postgres: { condition: service_healthy }
 
   api:
-    build: ./backend
+    image: candor-api:${CANDOR_IMAGE_TAG:-local}
     environment: *api_env
+    volumes: [media:/data]
     depends_on:
       migrate: { condition: service_completed_successfully }
-      redis: { condition: service_started }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
 
   web:
-    build:
-      context: ./web
-      args: { CANDOR_API_ORIGIN: "http://api:8000" }
-    ports: ["3000:3000"]
-    depends_on: [api]
+    image: candor-web:${CANDOR_IMAGE_TAG:-local}
+    build: ./web
+    # This computer only. Put a TLS proxy in front before letting anyone else in.
+    ports: ["127.0.0.1:${CANDOR_WEB_PORT:-3500}:3000"]
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
 
 volumes:
   pgdata:
+  media:

@@ -1,0 +1,11 @@
+# Only what the image and its test stage need; never local settings or data.
+*
+!pyproject.toml
+!alembic.ini
+!app
+!migrations
+!tests
+!scripts
+**/__pycache__
+**/*.pyc
+**/.env*
