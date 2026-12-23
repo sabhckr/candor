@@ -209,4 +209,4 @@ def stop_worker_thread() -> None:
 
 def _load_handlers() -> None:
     """Import the modules that register handlers and periodic functions."""
-    from app.services import email, exam_sessions  # noqa: F401
+    from app.services import email, exam_recordings, exam_sessions  # noqa: F401

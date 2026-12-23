@@ -345,6 +345,10 @@ class SittingRowOut(BaseModel):
     resit_session_id: uuid.UUID | None = None
     resit_of_id: uuid.UUID | None = None
     last_event: EventOut | None
+    # Alerts for the examiners: how many strict ones (out of view, or left the exam), and
+    # the latest few of any kind.
+    strict_warnings: int = 0
+    alerts: list[EventOut] = Field(default_factory=list)
     invitation_email: str | None
     started_at: datetime | None
     deadline_at: datetime | None
@@ -359,6 +363,33 @@ class EvidenceOut(BaseModel):
     kind: str
     captured_at: datetime
     size_bytes: int
+
+
+class ExamRecordingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    status: str
+    started_at: datetime
+    duration_ms: int | None
+    size_bytes: int
+
+
+class PeriodOut(BaseModel):
+    """A stretch of the exam to look at. `strong`: out of view or out of the exam for more
+    than five seconds."""
+
+    group: Literal["absent", "left", "look", "talk"]
+    label: str
+    start: datetime
+    end: datetime
+    strong: bool
+
+
+class RecordingStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mime_type: str = Field(pattern=r"^video/webm(;codecs=[a-z0-9.,]{1,40})?$", max_length=80)
 
 
 class ReportQuestionOut(BaseModel):
@@ -388,6 +419,9 @@ class ReportOut(BaseModel):
     events: list[EventOut]
     evidence: list[EvidenceOut]
     evidence_retention_days: int
+    recordings: list[ExamRecordingOut] = Field(default_factory=list)
+    recording_retention_days: int
+    periods: list[PeriodOut] = Field(default_factory=list)
     exceptions: list[dict[str, object]]
     notes: str
     decision: str | None

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { AlertFeed } from "@/components/exam/alerts";
 import { ExamTabs } from "@/components/exam/exam-tabs";
 import { Badge, Button, cx, ErrorText, formatWhen } from "@/components/ui";
 import { api, type Candidate, type CandidateImport, type Exam, type SittingRow } from "@/lib/api";
@@ -220,6 +221,8 @@ export function ExamBoard() {
 
       <AddCandidates examId={id} assigned={new Set((rows ?? []).map((r) => r.candidate_id))} onAssigned={(msg) => { setNote(msg); load(); }} />
 
+      {exam?.safeguards.look_away && rows && <AlertFeed rows={rows} />}
+
       <section aria-labelledby="board-title" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="board-title" className="font-display text-2xl">Candidates ({rows?.length ?? 0})</h2>
@@ -253,6 +256,7 @@ export function ExamBoard() {
                     <td className="px-3 py-2 tabular" title={`Session id ${r.session_id}`}>{r.code}</td>
                     <td className="px-3 py-2">
                       <Badge tone={CHIP_TONE[r.chip] ?? "neutral"}>{r.chip_label}</Badge>
+                      {(r.strict_warnings ?? 0) > 0 && <span className="mt-1 block text-xs font-semibold text-danger">{r.strict_warnings} strict {r.strict_warnings === 1 ? "warning" : "warnings"}</span>}
                       {r.needs_examiner && <span className="mt-1 block text-xs text-danger">Waiting for you to allow continuing</span>}
                       {r.termination && (
                         <span className="mt-1 block text-xs text-muted">

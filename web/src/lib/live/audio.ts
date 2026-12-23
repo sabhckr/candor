@@ -68,6 +68,11 @@ export class AudioMeter {
     this.silenceStart = null;
   }
 
+  /** Start measuring if the browser was holding sound back until a click. */
+  resume() {
+    if (this.ctx?.state === "suspended") void this.ctx.resume();
+  }
+
   /** Audio frames (20 ms each) actually received per second, or null before the first second. */
   framesPerSecond(): number | null {
     return this.rate;

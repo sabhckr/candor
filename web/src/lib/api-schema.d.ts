@@ -851,6 +851,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/exam-recordings/{recording_id}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Recording Media
+         * @description The exam recording, decrypted a range at a time. Each time it is opened is written to
+         *     the audit log before anything is returned.
+         */
+        get: operations["recording_media_api_exam_recordings__recording_id__media_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/exam-sittings/{session_id}/export.{fmt}": {
         parameters: {
             query?: never;
@@ -1232,6 +1253,57 @@ export interface paths {
         put?: never;
         /** Snapshot */
         post: operations["snapshot_api_candidate_exam_snapshots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/recordings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Recording */
+        post: operations["start_recording_api_candidate_exam_recordings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/recordings/{recording_id}/chunks/{seq}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Recording Chunk */
+        put: operations["recording_chunk_api_candidate_exam_recordings__recording_id__chunks__seq__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/candidate/exam/recordings/{recording_id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finish Recording */
+        post: operations["finish_recording_api_candidate_exam_recordings__recording_id__finish_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2753,6 +2825,25 @@ export interface components {
             /** Archived */
             archived: boolean;
         };
+        /** ExamRecordingOut */
+        ExamRecordingOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Size Bytes */
+            size_bytes: number;
+        };
         /** ExamSummaryOut */
         ExamSummaryOut: {
             /**
@@ -3244,6 +3335,32 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * PeriodOut
+         * @description A stretch of the exam to look at. `strong`: out of view or out of the exam for more
+         *     than five seconds.
+         */
+        PeriodOut: {
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "absent" | "left" | "look" | "talk";
+            /** Label */
+            label: string;
+            /**
+             * Start
+             * Format: date-time
+             */
+            start: string;
+            /**
+             * End
+             * Format: date-time
+             */
+            end: string;
+            /** Strong */
+            strong: boolean;
+        };
         /** PersonOut */
         PersonOut: {
             /**
@@ -3420,6 +3537,11 @@ export interface components {
              */
             created_at: string;
         };
+        /** RecordingStart */
+        RecordingStart: {
+            /** Mime Type */
+            mime_type: string;
+        };
         /** RecordingStartIn */
         RecordingStartIn: {
             /** Mime Type */
@@ -3466,6 +3588,12 @@ export interface components {
             evidence: components["schemas"]["EvidenceOut"][];
             /** Evidence Retention Days */
             evidence_retention_days: number;
+            /** Recordings */
+            recordings?: components["schemas"]["ExamRecordingOut"][];
+            /** Recording Retention Days */
+            recording_retention_days: number;
+            /** Periods */
+            periods?: components["schemas"]["PeriodOut"][];
             /** Exceptions */
             exceptions: {
                 [key: string]: unknown;
@@ -3768,6 +3896,13 @@ export interface components {
             /** Resit Of Id */
             resit_of_id?: string | null;
             last_event: components["schemas"]["EventOut"] | null;
+            /**
+             * Strict Warnings
+             * @default 0
+             */
+            strict_warnings: number;
+            /** Alerts */
+            alerts?: components["schemas"]["EventOut"][];
             /** Invitation Email */
             invitation_email: string | null;
             /** Started At */
@@ -5478,6 +5613,37 @@ export interface operations {
             };
         };
     };
+    recording_media_api_exam_recordings__recording_id__media_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     export_report_api_exam_sittings__session_id__export__fmt__get: {
         parameters: {
             query?: never;
@@ -6041,6 +6207,100 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    start_recording_api_candidate_exam_recordings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordingStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamRecordingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recording_chunk_api_candidate_exam_recordings__recording_id__chunks__seq__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: string;
+                seq: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    finish_recording_api_candidate_exam_recordings__recording_id__finish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamRecordingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

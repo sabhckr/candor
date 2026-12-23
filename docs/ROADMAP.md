@@ -157,7 +157,7 @@ Still open inside Phase 8:
 - 🔜 Run everything on PostgreSQL and in real browsers; run and fix `web/e2e/exam.spec.ts`;
   add an end-to-end job to CI
 - 🔜 Desktop helper in exams (pairing to a sitting, per-exam app list incl. Task Manager)
-- 🔜 Video recording as exam camera evidence
+- ✅ Video recording as exam camera evidence
 - 🔜 Retention period for answers, results, events and audit: `TODO(company decision)`
 - 🔜 Per-organisation defaults for the exam settings (today every setting is per exam, and
   approval lifetime, pause allowance and retention days are server settings)

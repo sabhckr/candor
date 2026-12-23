@@ -137,7 +137,13 @@ the candidate, and HR can give a new sitting.
   many candidates stays usable; the examiner's page receives low-resolution tiles and the
   full picture only for the candidate opened. Room sizes beyond a few candidates are
   **not verified**: they depend on the media server plan and the examiner's connection.
-- Nothing is recorded. The room is live only; snapshots remain the stored evidence.
+- The room itself is live only. "Video recording" is separate: the candidate's own browser
+  records the camera and microphone and uploads it encrypted in 4-second parts. A lost
+  connection is caught up afterwards; closing the page loses the last seconds and anything
+  not yet sent. The shared screen is not recorded. About 0.15 GB an hour for each candidate, over the
+  same connection as the exam. No recording starts with less than 5 GB of disk free: the exam
+  runs on without one, and the examiner sees that it could not run.
+- Recordings are files in the media folder. The hourly database backup does not include them.
 - Sound: examiners hear only the candidate they opened, or the ones they choose to listen
   to, so a room of many microphones is not played at once. Opening a candidate and
   switching on their sound are audited; the media server would deliver any microphone to
@@ -168,18 +174,28 @@ the candidate, and HR can give a new sitting.
   The limits (12 degrees down, 28 to a side, 25 up from normal) were set on 20 minutes of
   ordinary development sessions, where they gave 4 notes. They have not been measured on
   people using a phone, or across people, glasses and lighting. Expect misses and false notes.
+- Warnings: out of view for about 3 to 5 seconds, or away from the exam for 3, gives the
+  strict one. The face model can fail to find a face that is there (dark rooms, face
+  coverings, strong side light), so the strict warning needs one click to go on, comes once
+  per absence, and never ends an exam. A photo of a face held to the camera counts as in view.
+- The five seconds hold on a normally working computer (measured: 4.3 to 4.8 s out of view,
+  3.8 s for leaving). On an overloaded one the face model slows down: 7.4 s was measured with
+  four test browsers running at once on an 8 GB Mac.
+- Talking is measured from loudness and voice-like sound, not from words: a television,
+  people nearby or loud typing can set it off, and whispering can be missed.
+- Marked times on a recording are accurate to a few seconds. If the page was closed, the
+  absence is counted from the last contact with the server.
 - A candidate whose sitting ended can ask HR for a new sitting once. HR decides, with a
   reason, and the new sitting is separate; the ended one and its record stay as they were.
 
 ## Not in this build
 
-These are saved as exam settings but cannot be used yet. An exam with either switched on
+This is saved as an exam setting but cannot be used yet. An exam with it switched on
 cannot be given to candidates, and the exam page says so.
 
 - **Desktop app-check helper in exams** (including the optional Task Manager, Activity
   Monitor and Linux system-monitor entries, which are on the published list). The helper
   still works in interviews. Pairing it to an exam sitting is not built.
-- **Video recording as exam camera evidence.** Snapshots and "no camera evidence" work.
 
 ## By browser and operating system
 

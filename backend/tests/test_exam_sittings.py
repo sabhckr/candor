@@ -254,13 +254,16 @@ def test_a_link_opened_twice_is_still_one_sitting(app_client, hr, db):
 
 
 def test_safeguards_not_built_yet_block_invitations_and_say_so(hr):
-    for sg in ({"helper": True, "helper_apps": ["anydesk"]}, {"camera_evidence": "video"}):
+    for sg, why in (
+        ({"helper": True, "helper_apps": ["anydesk"]}, "not in this build"),
+        ({"camera_evidence": "video"}, "live exam room"),
+    ):
         exam = make_exam(hr, safeguards=sg)
         r = hr.post(
             f"/api/exams/{exam['id']}/assign",
             {"candidate_ids": [add_candidate(hr, f"{uuid.uuid4().hex}@example.org")]},
         )
-        assert r.status_code == 409 and "not in this build" in r.json()["detail"]
+        assert r.status_code == 409 and why in r.json()["detail"]
 
 
 def test_exam_sittings_stay_out_of_interview_routes(app_client, hr, db):
