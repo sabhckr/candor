@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -13,6 +13,7 @@ from app.core.db import utcnow
 from app.core.security import new_token, token_digest
 from app.models import (
     AccommodationRequest,
+    CandidateSession,
     ConsentRecord,
     DataRequest,
     DeviceCheck,
@@ -184,13 +185,27 @@ def issue_invitation(db: Session, interview: Interview, actor: User) -> tuple[In
     if interview.status in TERMINAL:
         raise HTTPException(status.HTTP_409_CONFLICT, "interview is closed")
     now = utcnow()
-    # One live link at a time: issuing a new link revokes older ones.
+    # One live link at a time: issuing a new link revokes older ones, and signs out anyone
+    # who already opened one of them (a link sent to the wrong person stops working for
+    # them too, not only for whoever opens it next).
+    revoked = []
     for old in db.scalars(
         select(Invitation).where(
             Invitation.interview_id == interview.id, Invitation.revoked_at.is_(None)
         )
     ):
         old.revoked_at = now
+        revoked.append(old.id)
+    if revoked:
+        db.execute(
+            update(CandidateSession)
+            .where(
+                CandidateSession.invitation_id.in_(revoked),
+                CandidateSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+            .execution_options(synchronize_session=False)
+        )
     token = new_token()
     inv = Invitation(
         interview_id=interview.id,

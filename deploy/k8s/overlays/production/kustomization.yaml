@@ -1,0 +1,23 @@
+# Candor on a real cluster. Before the first release, change every "candor.example.com"
+# here and in ingress.yaml, and create the secret (docs/DEPLOYMENT.md). PostgreSQL is not
+# included: use a managed one with backups, or an operator.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: candor
+resources:
+  - ../../base
+  - namespace.yaml
+  - ingress.yaml
+images:
+  # The release job sets newTag to the commit being released, never "latest".
+  - { name: candor-api, newName: ghcr.io/sabhckr/candor-api, newTag: set-by-release }
+  - { name: candor-web, newName: ghcr.io/sabhckr/candor-web, newTag: set-by-release }
+configMapGenerator:
+  - name: candor-config
+    behavior: merge
+    literals:
+      - CANDOR_ENVIRONMENT=production
+      - CANDOR_COOKIE_SECURE=true
+      - CANDOR_EMAIL_BACKEND=smtp
+      - CANDOR_PUBLIC_WEB_URL=https://candor.example.com
+      - CANDOR_ALLOWED_ORIGINS=https://candor.example.com

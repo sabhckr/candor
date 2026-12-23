@@ -1,0 +1,12 @@
+node_modules
+.next
+out
+.env*
+test-results
+playwright-report
+e2e
+next-env.d.ts
+tsconfig.tsbuildinfo
+public/models
+public/mediapipe
+**/.DS_Store

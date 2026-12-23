@@ -148,3 +148,45 @@ test("after the exam ends the reporter sends nothing", async () => {
   assert.equal(calls, 1);
   assert.equal(r.pending, 0);
 });
+
+test("drain waits for a save that is still on its way", async () => {
+  const sent: AnswerSave[] = [];
+  let release: (r: SendResult) => void = () => undefined;
+  const q = new SaveQueue((s) => new Promise<SendResult>((r) => { sent.push(s); release = r; }));
+  q.set(0, 2); // now in flight
+  let done = false;
+  const drained = q.drain(5000).then((ok) => { done = true; return ok; });
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(done, false, "drain must not resolve while the save is still on its way");
+  release("ok");
+  assert.equal(await drained, true);
+  assert.equal(q.pending, 0);
+});
+
+test("drain sends a save that was waiting to retry, without the backoff", async () => {
+  const results: SendResult[] = ["retry", "ok"];
+  const sent: number[] = [];
+  // A long backoff: drain must not wait for it.
+  const q = new SaveQueue(async (s) => (sent.push(s.position), results.shift() ?? "ok"), undefined, () => 60_000);
+  q.set(3, 1);
+  await new Promise((r) => setTimeout(r, 20)); // the first attempt failed; a retry is scheduled
+  assert.equal(q.pending, 1);
+  const t0 = Date.now();
+  assert.equal(await q.drain(5000), true);
+  assert.ok(Date.now() - t0 < 2000);
+  assert.deepEqual(sent, [3, 3]);
+  q.dispose();
+});
+
+test("drain reports failure when the server keeps being unreachable, and when it refuses", async () => {
+  const offline = new SaveQueue(async () => "retry" as SendResult, undefined, () => 60_000);
+  offline.set(0, 1);
+  assert.equal(await offline.drain(700), false);
+  assert.equal(offline.halted, false);
+  offline.dispose();
+  const refused = new SaveQueue(async () => "stop" as SendResult);
+  refused.set(0, 1);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(await refused.drain(700), false);
+  assert.equal(refused.halted, true);
+});

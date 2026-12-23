@@ -1,0 +1,27 @@
+# Candor in a Kubernetes cluster on this computer, for learning and for testing a release.
+# scripts/k8s-local.sh makes the "candor-secrets" secret and does the rest.
+# Not for real candidates: development mode, and its database is one small volume.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: candor-local
+resources:
+  - ../../base
+  - namespace.yaml
+  - postgres.yaml
+images:
+  - { name: candor-api, newTag: local }
+  - { name: candor-web, newTag: local }
+configMapGenerator:
+  - name: candor-config
+    behavior: merge
+    literals:
+      - CANDOR_ENVIRONMENT=development
+      - CANDOR_PUBLIC_WEB_URL=http://localhost:3600
+      - CANDOR_ALLOWED_ORIGINS=http://localhost:3600
+      - CANDOR_EMAIL_OUTBOX_DIR=/data/outbox
+patches:
+  - target: { kind: PersistentVolumeClaim, name: media }
+    patch: |-
+      - op: replace
+        path: /spec/resources/requests/storage
+        value: 1Gi

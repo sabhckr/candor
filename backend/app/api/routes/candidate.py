@@ -260,6 +260,12 @@ def give_consent(
     if body.notice_version != n.version or body.notice_sha256 != n.sha256:
         # The candidate saw an outdated notice; make them re-read the current one.
         raise HTTPException(status.HTTP_409_CONFLICT, "the monitoring notice has changed")
+    shown = body.required_scopes
+    if body.agree and shown is not None and set(shown) != set(required_scopes_for(iv.setup_checks)):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "the agreement changed while you were reading it; read it again",
+        )
     first = latest_consent(db, iv.id) is None
     if body.agree:
         action = ConsentAction.GRANTED if first else ConsentAction.UPDATED
