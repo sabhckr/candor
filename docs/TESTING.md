@@ -132,6 +132,11 @@ Run it against a production build (`next build && next start`): in development R
 mounts the exam page twice, and the first unmount stops the screen share (as on `main`).
 Passed on 18 Dec 2026 (Chrome, macOS, LiveKit 1.14.1).
 
+`e2e/exam-look-away.spec.ts` needs the same stack. It shows the real face model a drawn face
+that looks at the screen and then down, and checks that nothing is noted at first, the look
+down is noted, the live board warns, the exam carries on and only the face model is
+downloaded. It proves the chain, not accuracy on people. Passed on 23 Dec 2026.
+
 ## Written exams: what has not been run
 
 `e2e/exam.spec.ts` (the candidate journey in a browser, including "nothing sent before

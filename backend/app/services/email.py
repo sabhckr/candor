@@ -19,12 +19,14 @@ from email.message import EmailMessage as MimeMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
+from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.db import utcnow
+from app.core.db import as_utc, utcnow
 from app.core.security import new_token, token_digest
 from app.models import ApprovalToken, EmailMessage, Exam, Interview, User
 from app.models.enums import ActorType, EmailStatus
@@ -72,19 +74,25 @@ class SmtpProvider:
         s = get_settings()
         if not s.smtp_host:
             raise RuntimeError("SMTP is not configured")
+        # Named here, or Python looks up this computer's own name for the message id and again
+        # for the connection. That can take 5 seconds each time: long enough that people
+        # pressed "send" again.
+        helo = urlsplit(s.public_web_url).hostname or "localhost"
         mime = MimeMessage()
         mime["From"] = msg.sender
         mime["To"] = msg.to
         mime["Subject"] = msg.subject
         mime["Date"] = formatdate(localtime=False)
-        mime["Message-ID"] = make_msgid()
+        mime["Message-ID"] = make_msgid(domain=helo)
         mime.set_content(msg.text)
         context = ssl.create_default_context()
         client: smtplib.SMTP
         if s.smtp_security == "ssl":
-            client = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=20, context=context)
+            client = smtplib.SMTP_SSL(
+                s.smtp_host, s.smtp_port, local_hostname=helo, timeout=20, context=context
+            )
         else:
-            client = smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=20)
+            client = smtplib.SMTP(s.smtp_host, s.smtp_port, local_hostname=helo, timeout=20)
         with client:
             if s.smtp_security == "starttls":
                 client.starttls(context=context)
@@ -162,6 +170,27 @@ def received_text(*, name: str, org: str, exam: str) -> tuple[str, str]:
 # ------------------------------------------------------------------ queueing and sending
 
 
+RESEND_AFTER = timedelta(seconds=60)
+
+
+def refuse_if_just_sent(db: Session, interview_id: uuid.UUID, template: str) -> None:
+    """One request, one email: a second press within a minute is refused with the reason,
+    because a second email would also stop the link in the first one working."""
+    # Two presses at the same moment are checked one after the other.
+    db.execute(select(Interview.id).where(Interview.id == interview_id).with_for_update())
+    last = latest_email(db, interview_id, template)
+    if (
+        last is not None
+        and last.status in (EmailStatus.QUEUED, EmailStatus.SENT)
+        and utcnow() - as_utc(last.created_at) < RESEND_AFTER
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "an email was sent less than a minute ago. Check the inbox and the spam folder "
+            "before asking for another",
+        )
+
+
 def queue_email(
     db: Session,
     *,
@@ -169,7 +198,17 @@ def queue_email(
     template: str,
     created_by: uuid.UUID | None = None,
 ) -> EmailMessage:
-    """Record an email and queue its delivery. The caller commits."""
+    """Record an email and queue its delivery. The caller commits. An earlier email of the
+    same kind that is still waiting to be sent (or to be tried again) is dropped, so only
+    this one goes out."""
+    for waiting in db.scalars(
+        select(EmailMessage).where(
+            EmailMessage.interview_id == interview.id,
+            EmailMessage.template == template,
+            EmailMessage.status == EmailStatus.QUEUED,
+        )
+    ):
+        waiting.status, waiting.error = EmailStatus.FAILED, "replaced by a newer email"
     em = EmailMessage(
         org_id=interview.org_id,
         interview_id=interview.id,
@@ -245,7 +284,7 @@ def _compose(db: Session, em: EmailMessage, iv: Interview) -> tuple[str, str]:
 @jobs.handler("email.send")
 def _send(db: Session, payload: dict[str, Any], attempt: int, max_attempts: int) -> None:
     em = db.get(EmailMessage, uuid.UUID(payload["email_id"]))
-    if em is None or em.status in (EmailStatus.SENT, EmailStatus.BOUNCED):
+    if em is None or em.status != EmailStatus.QUEUED:
         return
     iv = db.get(Interview, em.interview_id) if em.interview_id else None
     if iv is None or iv.candidate.erased_at is not None:

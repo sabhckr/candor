@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { DEFAULT_SAFEGUARDS, switchSafeguard } from "../../src/lib/exams.ts";
+import { LEARN_SECONDS, LookAwayWatcher } from "../../src/lib/exam/look-away.ts";
+import type { VisualSample } from "../../src/lib/live/protocol.ts";
+
+type Look = { yaw?: number; pitch?: number; gaze?: [number, number] | null; face?: boolean; fps?: number; state?: "ok" | "unavailable" };
+
+function sample({ yaw = 0, pitch = -8, gaze = [0, -8], face = true, fps = 25, state = "ok" }: Look): VisualSample {
+  return {
+    fps,
+    trackers: { face: state, hands: "off", pose: "off" },
+    face_visible: face ? 1 : 0,
+    head: face ? { yaw, pitch, roll: 0 } : null,
+    eyes: face && gaze ? { gaze_yaw: gaze[0], gaze_pitch: gaze[1] } : null,
+  } as unknown as VisualSample;
+}
+
+function run(...parts: [Look, number][]) {
+  const out: [string, Record<string, number>][] = [];
+  const w = new LookAwayWatcher((t, d) => out.push([t, d]));
+  let s = 0;
+  const feed = (look: Look, seconds: number) => {
+    for (let i = 0; i < seconds; i++) w.update(sample(look), s++ * 1000);
+  };
+  feed({}, LEARN_SECONDS);
+  for (const [look, seconds] of parts) feed(look, seconds);
+  return { out, end: () => w.end(s * 1000) };
+}
+const types = (r: ReturnType<typeof run>) => r.out.map(([t]) => t);
+
+test("looking down at a phone is noted with how long it lasted", () => {
+  const r = run([{ pitch: -30, gaze: [5, -38] }, 9], [{}, 5]);
+  assert.deepEqual(r.out, [["looked_away", { direction: 3 }], ["looked_back", { duration_ms: 9000, direction: 3 }]]);
+});
+
+test("eyes down with the head still, and head down with the eyes hidden, both count", () => {
+  assert.deepEqual(types(run([{ gaze: [0, -30] }, 6])), ["looked_away"]);
+  assert.deepEqual(types(run([{ pitch: -30, gaze: null }, 6])), ["looked_away"]);
+});
+
+test("a small head tilt counts only while the lids hide the eyes", () => {
+  assert.deepEqual(types(run([{ pitch: -18, gaze: null }, 6])), ["looked_away"]);
+  assert.deepEqual(types(run([{ pitch: -18, gaze: [0, -12] }, 30])), []);
+});
+
+test("short glances and normal reading are not noted", () => {
+  const r = run([{ pitch: -30, gaze: [0, -35] }, 3], [{}, 5], [{ yaw: 35, gaze: [40, -8] }, 5], [{}, 3], [{ gaze: [12, -15] }, 60]);
+  assert.deepEqual(r.out, []);
+});
+
+test("a brief flicker back does not split one look into two", () => {
+  const down: Look = { pitch: -30, gaze: [0, -35] };
+  assert.deepEqual(types(run([down, 6], [{}, 1], [down, 6], [{}, 4])), ["looked_away", "looked_back"]);
+  // Nor does it restart the count before the look is long enough to note.
+  assert.deepEqual(types(run([down, 3], [{}, 1], [down, 3], [{}, 4])), ["looked_away", "looked_back"]);
+});
+
+test("bending down until the face is hidden is one look; a missing face is its own note", () => {
+  assert.deepEqual(types(run([{ pitch: -30, gaze: [0, -35] }, 5], [{ face: false }, 8], [{}, 4])), ["looked_away", "looked_back"]);
+  assert.deepEqual(types(run([{ face: false }, 8], [{}, 4])), ["face_not_seen", "face_seen_again"]);
+});
+
+test("a camera above or beside the screen is this candidate's normal", () => {
+  const out: string[] = [];
+  const w = new LookAwayWatcher((t) => out.push(t));
+  for (let i = 0; i < 90; i++) w.update(sample({ yaw: 30, pitch: -22, gaze: [32, -24] }), i * 1000);
+  assert.deepEqual(out, []);
+});
+
+test("nothing is noted when nothing was measured (dark room, no frames)", () => {
+  assert.deepEqual(run([{ state: "unavailable", face: false }, 30], [{ fps: 0, face: false }, 30]).out, []);
+});
+
+test("the end of the exam closes an open look", () => {
+  const r = run([{ pitch: -30, gaze: [0, -35] }, 6]);
+  r.end();
+  assert.deepEqual(types(r), ["looked_away", "looked_back"]);
+});
+
+test("the switch turns on the live room it needs, and goes off with it", () => {
+  const on = switchSafeguard(DEFAULT_SAFEGUARDS, "look_away", true);
+  assert.ok(on.look_away && on.group_room && on.screen_share);
+  assert.equal(switchSafeguard(on, "group_room", false).look_away, false);
+  assert.equal(switchSafeguard(on, "screen_share", false).look_away, false);
+});

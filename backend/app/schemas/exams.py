@@ -109,11 +109,16 @@ class Safeguards(BaseModel):
     group_room: bool = False
     # 10-second return rule: leaving the exam for longer ends the sitting.
     exit_rule: bool = False
+    # Long looks away from the screen, measured in the candidate's browser from the live
+    # room's camera. Only the direction and how long are sent.
+    look_away: bool = False
 
     @model_validator(mode="after")
     def _room_and_rule_need_their_parts(self) -> Safeguards:
         if self.group_room and not self.screen_share:
             raise ValueError("the live exam room shares the screen: switch on screen sharing")
+        if self.look_away and not self.group_room:
+            raise ValueError("looking-away notes use the live exam room's camera: switch it on")
         if self.exit_rule and not self.fullscreen:
             raise ValueError("the 10-second return rule needs full screen: switch it on")
         return self

@@ -125,6 +125,9 @@ AWAY_WORDS: dict[str, str] = {
     "microphone": "the microphone stopped",
 }
 
+# Directions are the candidate's own, sent as numbers (web/src/lib/exam/look-away.ts).
+LOOK_WORDS: dict[int, str] = {1: "to the left", 2: "to the right", 3: "down", 4: "up"}
+
 # One template per event type. `{dur}`, `{q}` and `{times}` are filled from the details.
 EVENT_LABELS: dict[str, str] = {
     "answer_selected": "Answered {q}",
@@ -165,12 +168,17 @@ EVENT_LABELS: dict[str, str] = {
     "screen_share_restarted": "Screen sharing started again",
     "room_connected": "Joined the live exam room",
     "room_disconnected": "Lost the connection to the live exam room",
+    "looked_away": "Looked {way} for several seconds",
+    "looked_back": "Looked back at the screen; looked {way}{dur}",
+    "face_not_seen": "Face out of view of the camera",
+    "face_seen_again": "Face in view again; out of view{dur}",
+    "look_away_unavailable": "Looking-away notes could not run on this computer",
     "resit_requested": "Asked the hiring team for a new sitting",
     "resit_given": "The hiring team gave a new sitting",
 }
 ORDINARY_REASONS = (
-    "Ordinary reasons include a notification, a system dialog, an accidental key press or an "
-    "unstable connection."
+    "Ordinary reasons include a notification, a system dialog, an accidental key press, an "
+    "unstable connection, thinking, or notes on paper."
 )
 
 
@@ -185,16 +193,20 @@ def label(ev: SessionEvent) -> str:
         return ev.type.replace("_", " ").capitalize()
     dur = _dur(d.get("duration_ms", d.get("paused_ms")))
     why = AWAY_WORDS.get(str(d.get("reason")), "the exam was not in front")
-    return tpl.format(q=_q(d), dur=dur, times=_times(d), why=why)
+    way = LOOK_WORDS.get(d.get("direction", 0), "away")
+    return tpl.format(q=_q(d), dur=dur, times=_times(d), why=why, way=way)
 
 
 def all_strings() -> list[str]:
     """Everything this module can show, with sample details filled in (for the wording test)."""
     sample = {"position": 6, "duration_ms": 42_000, "paused_ms": 61_000, "count": 3}
     filled = [
-        t.format(q=_q(sample), dur=_dur(sample["duration_ms"]), times=_times(sample), why=why)
+        t.format(
+            q=_q(sample), dur=_dur(sample["duration_ms"]), times=_times(sample), why=why, way=way
+        )
         for t in EVENT_LABELS.values()
         for why in AWAY_WORDS.values()
+        for way in (*LOOK_WORDS.values(), "away")
     ]
     return [
         *CHIPS.values(),

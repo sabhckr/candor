@@ -46,6 +46,20 @@ Requests made when pull request 5 was reviewed. Each is binding on the step it n
 - The agreement text changed (version `2026-12.6`), so every candidate agrees again on
   their next visit. Deploy when no exam is running.
 
+## After the first real test (23 Dec 2026)
+
+- **D6** One request sends one email. Sending took 13 to 33 s because the mail library
+  looked up the computer's own name first (5 s or more each time), so people pressed "send"
+  again, and the second email stopped the first link working. The lookup is gone, the button
+  waits a minute, and the server refuses a second email within a minute.
+- **D7** The owner asked for candidates using a phone to be noticed by their eyes. Decided:
+  an optional **looking-away note** per exam. The candidate's browser estimates head and eye
+  direction from the live room's camera; a look down for 4 s, or up or to a side for 6 s, or
+  a face out of view for 5 s is noted with its length and puts a warning on the live board.
+  It ends nothing, scores nothing and is in the agreement as its own item.
+- The agreement text changed (version `2026-12.7`), so every candidate agrees again on
+  their next visit. Deploy when no exam is running.
+
 ## Still open (plan Step 6)
 
 1. How long answers, results, activity events, recordings and transcripts are kept (audit

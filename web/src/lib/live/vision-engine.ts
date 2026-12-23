@@ -243,7 +243,7 @@ export class VisionEngine {
   constructor(private cb: EngineCallbacks) {}
 
   /** Load the models one after another (parallel GPU set-up can exhaust WebGL contexts). */
-  async load(vision: Vision, wasmBase: string, moduleWorker: boolean) {
+  async load(vision: Vision, wasmBase: string, moduleWorker: boolean, faceOnly = false) {
     // Classic workers load MediaPipe's WASM glue with importScripts; module workers need
     // its ES-module build.
     const fileset = await vision.FilesetResolver.forVisionTasks(wasmBase, moduleWorker);
@@ -277,14 +277,16 @@ export class VisionEngine {
         outputFaceBlendshapes: false, outputFacialTransformationMatrixes: false,
       }),
     );
-    this.hands = await load("hands", (d) =>
-      vision.HandLandmarker.createFromOptions(fileset, { baseOptions: base(MODELS.hands, d), runningMode: "VIDEO", numHands: 2 }),
-    );
-    this.pose = await load("pose", (d) =>
-      vision.PoseLandmarker.createFromOptions(fileset, { baseOptions: base(MODELS.pose, d), runningMode: "VIDEO", numPoses: 1 }),
-    );
+    if (!faceOnly) {
+      this.hands = await load("hands", (d) =>
+        vision.HandLandmarker.createFromOptions(fileset, { baseOptions: base(MODELS.hands, d), runningMode: "VIDEO", numHands: 2 }),
+      );
+      this.pose = await load("pose", (d) =>
+        vision.PoseLandmarker.createFromOptions(fileset, { baseOptions: base(MODELS.pose, d), runningMode: "VIDEO", numPoses: 1 }),
+      );
+    }
     if (this.face) {
-      this.people = await load("people", (d) =>
+      if (!faceOnly) this.people = await load("people", (d) =>
         vision.FaceLandmarker.createFromOptions(fileset, {
           baseOptions: base(MODELS.face, d), runningMode: "IMAGE", numFaces: 3,
           outputFaceBlendshapes: false, outputFacialTransformationMatrixes: false,

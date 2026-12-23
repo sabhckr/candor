@@ -70,7 +70,7 @@ from app.schemas.exams import (
 from app.services import audit, evidence, exam_board, exam_reports, exam_runtime, livekit
 from app.services import exam_sessions as sessions
 from app.services.categories import check_wording
-from app.services.email import queue_email
+from app.services.email import queue_email, refuse_if_just_sent
 from app.services.exam_sessions import PRE_START, S
 from app.services.interviews import issue_invitation
 
@@ -258,6 +258,7 @@ def send_invitation(
     iv = db.get(Interview, es.interview_id)
     if iv is None:
         raise _not_found()
+    refuse_if_just_sent(db, iv.id, "exam_invitation")
     queue_email(db, interview=iv, template="exam_invitation", created_by=ctx.user.id)
     db.commit()
     return exam_board.row(db, es)

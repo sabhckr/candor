@@ -215,6 +215,13 @@ function EmailApproval({ p, onChange }: { p: ExamPortal; onChange: (p: ExamPorta
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
+  // One email per minute at most: a newer email stops the link in the earlier one working.
+  const [wait, setWait] = useState(60);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const t = setTimeout(() => setWait(wait - 1), 1000);
+    return () => clearTimeout(t);
+  }, [wait]);
 
   async function resend() {
     setBusy(true);
@@ -222,6 +229,7 @@ function EmailApproval({ p, onChange }: { p: ExamPortal; onChange: (p: ExamPorta
     try {
       onChange(await api<ExamPortal>("/api/candidate/exam/approval/send", { method: "POST" }));
       setSent(true);
+      setWait(60);
     } catch (e) {
       setError(
         e instanceof ApiError && e.status === 429
@@ -241,6 +249,7 @@ function EmailApproval({ p, onChange }: { p: ExamPortal; onChange: (p: ExamPorta
         these conditions again and an Approve button. This page continues by itself when you have approved.
       </p>
       <ul className="card space-y-2 p-5 text-sm text-ink-2">
+        <li>• It can take a minute to arrive. Please also check your spam folder.</li>
         <li>• The link works once and expires after 30 minutes.</li>
         <li>• Candor never asks for your email password or for access to your mailbox.</li>
         <li>• You can open the email on your phone; the exam continues here.</li>
@@ -250,7 +259,7 @@ function EmailApproval({ p, onChange }: { p: ExamPortal; onChange: (p: ExamPorta
       <ErrorText>{error}</ErrorText>
       {sent && <p role="status" className="rounded-lg bg-ok-soft px-3 py-2 text-sm text-ok">A new link is on its way. Earlier links no longer work.</p>}
       <div className="flex items-center gap-3">
-        <Button variant="secondary" busy={busy} onClick={() => void resend()}>Send a new link</Button>
+        <Button variant="secondary" busy={busy} disabled={wait > 0 && p.approval_email !== "failed"} onClick={() => void resend()}>{wait > 0 && p.approval_email !== "failed" ? `Send a new link (in ${wait} s)` : "Send a new link"}</Button>
         <span className="text-sm text-muted" aria-busy="true">Waiting for your approval…</span>
       </div>
     </div>
@@ -352,6 +361,12 @@ function DeviceCheck({ p, onDone, onHelp }: { p: ExamPortal; onDone: (p: ExamPor
       display_capture: screenShareSupported(),
       secure_context: window.isSecureContext,
     };
+    // Fetched now, in the background, so it is ready when the exam starts.
+    if (p.safeguards.look_away) {
+      for (const f of ["/mediapipe/vision_wasm_module_internal.js", "/mediapipe/vision_wasm_module_internal.wasm", "/models/face_landmarker.task"]) {
+        void fetch(f).then((r) => r.arrayBuffer()).catch(() => undefined);
+      }
+    }
     const started = performance.now();
     let network: Record<string, string | number> = { status: navigator.onLine ? "ok" : "offline" };
     try {

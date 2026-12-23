@@ -56,6 +56,8 @@ export class VisionTracker {
   constructor(
     private track: MediaStreamTrack,
     private cb: VisionCallbacks,
+    /** Load the face model only (exams): less to download and less work. */
+    private faceOnly = false,
   ) {}
 
   async start(): Promise<void> {
@@ -72,7 +74,7 @@ export class VisionTracker {
         } else this.handle(m);
       };
     });
-    this.send({ type: "init", wasmBase: new URL("/mediapipe", location.origin).toString() });
+    this.send({ type: "init", wasmBase: new URL("/mediapipe", location.origin).toString(), faceOnly: this.faceOnly });
     await ready;
     if (!this.running) return;
     this.attach(this.track);

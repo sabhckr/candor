@@ -15,6 +15,7 @@ export const DEFAULT_SAFEGUARDS: Safeguards = {
   email_approval: true,
   group_room: false,
   exit_rule: false,
+  look_away: false,
 };
 
 type Switch = Exclude<
@@ -51,6 +52,11 @@ export const SAFEGUARD_SWITCHES: { key: Switch; label: string; help: string }[] 
     help: "Every candidate's camera, microphone and screen go live to examiners, like a video call: see all at once, open one to see and hear them. Candidates cannot see each other. Never recorded. Needs a media server.",
   },
   {
+    key: "look_away",
+    label: "Note long looks away",
+    help: "Notes when a candidate looks down, up or to one side for several seconds, or their face is out of view, for example while using a phone. Examiners see a warning on the live board. It is approximate, cannot see the phone itself, and is never proof. Uses the live exam room's camera.",
+  },
+  {
     key: "exit_rule",
     label: "10-second return rule",
     help: "Leaving full screen, hiding the exam or stopping a shared screen, camera or microphone hides the questions and starts a 10-second countdown. Not back in time: the sitting ends, answers kept, and you decide on a re-sit.",
@@ -72,12 +78,14 @@ export const SAFEGUARD_SWITCHES: { key: Switch; label: string; help: string }[] 
   },
 ];
 
-/** Switch one safeguard and keep the others consistent: the live room shares the screen, and
- * the return rule needs full screen. Turning a needed one off turns off what needs it. */
+/** Switch one safeguard and keep the others consistent: the live room shares the screen, the
+ * looking-away notes use its camera, and the return rule needs full screen. Turning a needed one off turns off what needs it. */
 export function switchSafeguard(sg: Safeguards, key: Switch, on: boolean): Safeguards {
   const next: Safeguards = { ...sg, [key]: on };
-  if (key === "group_room" && on) next.screen_share = true;
+  if (key === "look_away" && on) next.group_room = true;
+  if (next.group_room && (key === "group_room" || key === "look_away")) next.screen_share = true;
   if (key === "screen_share" && !on) next.group_room = false;
+  if (!next.group_room) next.look_away = false;
   if (key === "exit_rule" && on) next.fullscreen = true;
   if (key === "fullscreen" && !on) next.exit_rule = false;
   return next;

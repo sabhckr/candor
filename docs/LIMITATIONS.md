@@ -162,6 +162,12 @@ the candidate, and HR can give a new sitting.
 - The same events come from a system dialog, a notification or a second monitor as from
   deliberately switching away. The countdown, the warning before Start and the re-sit
   request exist because of that: an ended sitting is a reason to look, never proof.
+- Looking-away notes cannot see a phone. Reading notes, thinking, the keyboard and a second
+  monitor look the same, and a phone held near the screen is not noticed. Each candidate's
+  normal position is learned in the first 15 seconds, so looking away then weakens it.
+  The limits (12 degrees down, 28 to a side, 25 up from normal) were set on 20 minutes of
+  ordinary development sessions, where they gave 4 notes. They have not been measured on
+  people using a phone, or across people, glasses and lighting. Expect misses and false notes.
 - A candidate whose sitting ended can ask HR for a new sitting once. HR decides, with a
   reason, and the new sitting is separate; the ended one and its record stay as they were.
 

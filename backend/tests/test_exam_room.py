@@ -18,6 +18,7 @@ from app.core.config import get_settings
 from app.core.db import utcnow
 from app.models import AuditEvent, ExamAnswer, ExamResult, ExamSession, SessionEvent
 from app.models.enums import ExamState, Role
+from app.schemas.exams import Safeguards
 from app.services import exam_runtime, jobs
 from app.services.notice import exam_scopes_for
 from tests.conftest import IS_PG, Staff, make_org, make_user
@@ -152,6 +153,38 @@ def test_agreement_lists_the_room_and_the_rule_only_when_on():
     assert "exam_group_room" not in exam_scopes_for({"screen_share": True})
     scopes = exam_scopes_for(ROOM)
     assert "exam_group_room" in scopes and "exam_exit_rule" in scopes
+
+
+def test_looking_away_notes_need_the_room_and_their_own_agreement(hr):
+    assert "exam_look_away" not in exam_scopes_for(ROOM)
+    assert "exam_look_away" in exam_scopes_for({**ROOM, "look_away": True})
+    exam = make_exam(hr)
+    body = {**exam["safeguards"], "look_away": True, "group_room": False}
+    with pytest.raises(ValueError, match="live exam room"):
+        Safeguards.model_validate(body)
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_long_look_away_warns_examiners_and_changes_nothing_else(hr, app_client, livekit_on, on):
+    exam = make_exam(hr, safeguards={**ROOM, "exit_rule": False, "look_away": on})
+    row = invite(hr, exam, [add_candidate(hr)])[0]
+    s = Sitter(app_client.app, "sam@example.org")
+    s.to_ready()
+    s.start()
+    r = s.event("looked_away", direction=3, yaw=40)
+    if not on:
+        assert r.status_code == 409
+        return
+    assert r.status_code < 300
+    assert s.event("looked_back", direction=3, duration_ms=9000).status_code < 300
+    assert s.state() == "active"  # never ends or pauses the exam
+    board = hr.get(f"/api/exams/{exam['id']}/sittings").json()
+    mine = next(x for x in board if x["session_id"] == row["session_id"])
+    assert mine["chip"] == "warning"
+    report = hr.get(f"/api/exam-sittings/{row['session_id']}").text
+    assert "Looked down for several seconds" in report
+    assert "Looked back at the screen; looked down for 9 s" in report
+    assert "yaw" not in report  # only the direction and the time are kept
 
 
 def test_assigning_a_room_exam_needs_a_media_server(hr):
