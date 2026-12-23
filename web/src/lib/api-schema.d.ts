@@ -3614,6 +3614,11 @@ export interface components {
              * @default false
              */
             exit_rule: boolean;
+            /**
+             * Look Away
+             * @default false
+             */
+            look_away: boolean;
         };
         /** ScreenIn */
         ScreenIn: {

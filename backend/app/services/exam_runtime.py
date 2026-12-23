@@ -367,6 +367,11 @@ CLIENT_EVENTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "camera_restored": ("exam_snapshots", ("duration_ms",)),
     "room_connected": ("exam_group_room", ()),
     "room_disconnected": ("exam_group_room", ()),
+    "looked_away": ("exam_look_away", ("direction",)),
+    "looked_back": ("exam_look_away", ("direction", "duration_ms")),
+    "face_not_seen": ("exam_look_away", ()),
+    "face_seen_again": ("exam_look_away", ("duration_ms",)),
+    "look_away_unavailable": ("exam_look_away", ()),
 }
 
 
@@ -414,6 +419,8 @@ WORTH_A_LOOK = frozenset(
         "connection_lost",
         "left_exam",
         "room_disconnected",
+        "looked_away",
+        "face_not_seen",
     }
 )
 

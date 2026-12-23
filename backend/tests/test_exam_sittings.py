@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnect
 
+from app.core.config import get_settings
 from app.core.db import as_utc, utcnow
 from app.models import (
     ApprovalToken,
@@ -29,6 +30,7 @@ from app.models import (
 from app.models.enums import ActorType, EmailStatus, ExamState, JobStatus, Role
 from app.services import audit, email, evidence, exam_runtime, jobs
 from app.services import exam_sessions as sessions
+from app.services.email import OutgoingEmail, SmtpProvider
 from tests.conftest import IS_PG, ORIGIN, Staff, make_org, make_user
 from tests.exam_helpers import (
     GOOD_DEVICE,
@@ -217,6 +219,7 @@ def test_expired_revoked_and_replaced_links_cannot_open_a_sitting(app_client, hr
     row = invite(hr, exam, [add_candidate(hr)])[0]
     first = token_in(outbox()[-1])
     # A second link (resend) stops the first.
+    age_emails(db)
     assert hr.post(f"/api/exam-sittings/{row['session_id']}/invite").status_code == 200
     jobs.run_due()
     second = token_in(outbox()[-1])
@@ -435,6 +438,14 @@ def approval_exam(hr: Staff, app: Any, email_addr: str = "sam@example.org") -> S
     return s
 
 
+def age_emails(db: Any) -> None:
+    """Make every email so far two minutes older, past the one-a-minute limit."""
+    db.expire_all()
+    for em in db.scalars(select(EmailMessage)):
+        em.created_at = em.created_at - timedelta(minutes=2)
+    db.commit()
+
+
 def approval_token(addr: str = "sam@example.org") -> str:
     return token_in([m for m in outbox(addr) if "/join/approve#" in m["text"]][-1])
 
@@ -487,6 +498,7 @@ def test_expired_and_replaced_approval_links_are_refused_with_a_way_forward(app_
         "can_resend": True,
     }
     assert s.state() == "awaiting_authorization"
+    age_emails(db)
     assert s.post("/api/candidate/exam/approval/send").status_code == 200
     jobs.run_due()
     new = approval_token()
@@ -497,16 +509,89 @@ def test_expired_and_replaced_approval_links_are_refused_with_a_way_forward(app_
 def test_a_newer_approval_email_stops_the_older_link(app_client, hr, db):
     s = approval_exam(hr, app_client.app)
     old = approval_token()
+    age_emails(db)
     s.post("/api/candidate/exam/approval/send")
     jobs.run_due()
     r = post_public(s.c, "approve", old)
     assert r.status_code == 410 and "newer" in r.json()["detail"]["message"]
 
 
-def test_approval_resend_is_rate_limited(app_client, hr):
+def test_approval_resend_is_rate_limited(app_client, hr, db):
     s = approval_exam(hr, app_client.app)
-    codes = [s.post("/api/candidate/exam/approval/send").status_code for _ in range(7)]
+    codes = []
+    for _ in range(7):
+        age_emails(db)
+        codes.append(s.post("/api/candidate/exam/approval/send").status_code)
     assert codes[:5] == [200] * 5 and codes[5:] == [429, 429]
+
+
+def approval_emails() -> list[dict[str, Any]]:
+    return [m for m in outbox("sam@example.org") if "/join/approve#" in m["text"]]
+
+
+def test_pressing_send_again_at_once_sends_no_second_email(app_client, hr, db):
+    s = approval_exam(hr, app_client.app)
+    token = approval_token()
+    for _ in range(3):
+        r = s.post("/api/candidate/exam/approval/send")
+        assert r.status_code == 409 and "less than a minute ago" in r.json()["detail"]
+    jobs.run_due()
+    assert len(approval_emails()) == 1
+    # The link in the one email still works.
+    assert post_public(s.c, "approve", token).status_code == 200
+
+
+def test_staff_cannot_send_the_invitation_twice_in_a_minute(hr, db):
+    row = invite(hr, make_exam(hr), [add_candidate(hr)])[0]
+    before = len(outbox())
+    assert hr.post(f"/api/exam-sittings/{row['session_id']}/invite").status_code == 409
+    jobs.run_due()
+    assert len(outbox()) == before
+    age_emails(db)
+    assert hr.post(f"/api/exam-sittings/{row['session_id']}/invite").status_code == 200
+    jobs.run_due()
+    assert len(outbox()) == before + 1
+
+
+def test_an_email_still_waiting_is_replaced_not_sent_as_well(app_client, hr, db):
+    s = approval_exam(hr, app_client.app)
+    age_emails(db)
+    assert s.post("/api/candidate/exam/approval/send").status_code == 200
+    age_emails(db)  # still not sent after a minute, so asking again is allowed
+    assert s.post("/api/candidate/exam/approval/send").status_code == 200
+    jobs.run_due()
+    assert len(approval_emails()) == 2  # the first one, and only the newest of the two
+    assert post_public(s.c, "approve", approval_token()).status_code == 200
+
+
+def test_smtp_does_not_look_up_this_computers_name(monkeypatch):
+    def slow(*_a: Any) -> str:
+        raise AssertionError("looked up the computer's own name")
+
+    seen: dict[str, Any] = {}
+
+    class Client:
+        def __init__(self, host: str, port: int, **kw: Any) -> None:
+            seen.update(kw)
+
+        def __enter__(self) -> Any:
+            return self
+
+        def __exit__(self, *_a: Any) -> None: ...
+
+        def __getattr__(self, _name: str) -> Any:
+            return lambda *a, **k: None
+
+    monkeypatch.setattr("socket.getfqdn", slow)
+    monkeypatch.setattr("smtplib.SMTP", Client)
+    monkeypatch.setenv("CANDOR_SMTP_HOST", "smtp.example.org")
+    get_settings.cache_clear()
+    try:
+        SmtpProvider().send(OutgoingEmail("a@example.org", "b@example.org", "Hi", "Hello"))
+    finally:
+        monkeypatch.delenv("CANDOR_SMTP_HOST")
+        get_settings.cache_clear()
+    assert seen["local_hostname"]
 
 
 def test_an_approval_link_only_works_for_its_own_candidate_and_sitting(app_client, hr, db):

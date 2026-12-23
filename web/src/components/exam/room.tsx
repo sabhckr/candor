@@ -9,10 +9,12 @@ import { EventReporter } from "@/lib/exam/events";
 import { enterFullscreen, installFocusMonitor, leaveFullscreen } from "@/lib/exam/focus";
 import { installCopyBlock } from "@/lib/exam/guard";
 import { AWAY_TEXT, awayReason, readPresence, secondsLeft, type AwayReason, type Needs } from "@/lib/exam/presence";
+import { LookAwayWatcher } from "@/lib/exam/look-away";
 import { CandidateRoom, type RoomStatus } from "@/lib/exam/room-media";
 import { startScreenShare, type ScreenShare } from "@/lib/exam/screen";
 import { SnapshotTaker } from "@/lib/exam/snapshots";
 import { ExamSocket, type ExamPush } from "@/lib/exam/socket";
+import { VisionTracker } from "@/lib/live/vision";
 
 interface Question {
   position: number;
@@ -40,6 +42,7 @@ export function monitoringSummary(p: ExamPortal): string[] {
   if (g.fullscreen) out.push("full screen and page exits");
   if (g.group_room) out.push("camera, microphone and screen live to examiners (not recorded)");
   else if (g.screen_share) out.push("screen shared live (not recorded)");
+  if (g.look_away) out.push("long looks away from the screen");
   if (g.exit_rule) out.push("10-second return rule");
   if (g.copy_block) out.push("copy and paste blocked");
   if (g.camera_evidence === "snapshots") {
@@ -117,6 +120,7 @@ export function ExamRoom({
   const countdown = useRef(new Countdown());
   const stopAll = useRef<() => void>(() => undefined);
   const ended = useRef(false);
+  const endLooks = useRef<() => void>(() => undefined);
   const touched = useRef(new Set<number>());
   const area = useRef<HTMLDivElement>(null);
   const peers = useRef(new Map<string, RTCPeerConnection>());
@@ -384,6 +388,24 @@ export function ExamRoom({
     const watch = rule ? setInterval(() => check.current(), 1000) : null;
     if (rule) schedule(0);
 
+    // Looking-away notes: measured here from the camera that is already on. If it cannot run
+    // on this computer the exam carries on, and the record says so.
+    let tracker: VisionTracker | null = null;
+    let trackerStopped = false;
+    const looks = new LookAwayWatcher((type, details) => reporter.report(type, details));
+    endLooks.current = () => looks.end(performance.now());
+    const watchLooks = (track: MediaStreamTrack | null) => {
+      if (!g.look_away || trackerStopped) return;
+      if (!track) return looks.end(performance.now());
+      if (tracker) return tracker.setTrack(track);
+      const t = new VisionTracker(track, { onSample: (s) => looks.update(s, performance.now()), onTracking: () => undefined }, true);
+      tracker = t;
+      t.start().catch(() => {
+        t.stop();
+        if (!trackerStopped) reporter.report("look_away_unavailable");
+      });
+    };
+
     // The live exam room: camera, microphone and the shared screen go to the examiners.
     if (group) {
       const r = new CandidateRoom({
@@ -396,6 +418,7 @@ export function ExamRoom({
           setDevices(d);
           const cam = liveRoom.current?.cameraTrack;
           if (cam && selfView.current) cam.attach(selfView.current);
+          watchLooks(d.camera && cam ? cam.mediaStreamTrack : null);
           schedule(0);
         },
         onEvent: (type) => reporter.report(type),
@@ -440,6 +463,8 @@ export function ExamRoom({
       window.removeEventListener("blur", onAny);
       window.removeEventListener("focus", onAny);
       window.removeEventListener("pagehide", onHide);
+      trackerStopped = true;
+      tracker?.stop();
       liveRoom.current?.stop();
       liveRoom.current = null;
       sock.stop();
@@ -514,6 +539,7 @@ export function ExamRoom({
         setBusy(false);
         return;
       }
+      endLooks.current();
       await reporter.flush();
       await api("/api/candidate/exam/submit", { method: "POST" });
       finish();

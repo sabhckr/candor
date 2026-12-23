@@ -62,7 +62,7 @@ from app.schemas.exams import (
 )
 from app.services import evidence, exam_runtime, livekit
 from app.services import exam_sessions as sessions
-from app.services.email import latest_email
+from app.services.email import latest_email, refuse_if_just_sent
 from app.services.exam_sessions import ENDED, RUNNING, ApprovalError, S
 from app.services.interviews import latest_device_check
 from app.services.notice import NOTICE_BODY, required_scopes_for
@@ -173,6 +173,7 @@ def send_approval(
     if es.state != S.AWAITING_AUTHORIZATION:
         raise HTTPException(status.HTTP_409_CONFLICT, "this exam is not waiting for approval")
     sessions.require_agreement(db, iv)
+    refuse_if_just_sent(db, iv.id, "exam_approval")
     _limit("approval-send", es.id, get_settings().approval_resend_per_hour, 3600)
     sessions.send_approval_email(db, es)
     db.commit()

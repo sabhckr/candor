@@ -38,7 +38,7 @@ from app.models import MonitoringNotice
 from app.schemas import NoticeOut
 from app.services.app_list import APP_LIST_VERSION, agreement_summary
 
-CURRENT_VERSION = "2026-12.6"
+CURRENT_VERSION = "2026-12.7"
 
 NOTICE_BODY: dict[str, Any] = {
     "format": "consolidated",
@@ -219,6 +219,21 @@ NOTICE_BODY: dict[str, Any] = {
             "purpose": "So examiners can supervise the exam live, as they could in an exam hall.",
         },
         {
+            "key": "exam_look_away",
+            "exam": True,
+            "title": "Looking away from the screen",
+            "what": "While the exam runs, your browser estimates from your camera which way "
+            "your head and eyes point. When you look down, up or to one side for several "
+            "seconds, or your face is out of view, Candor notes the direction and how long "
+            "it lasted. This is worked out on your own computer; the measurements are not "
+            "sent or kept. The estimate is approximate and can be wrong, for example with "
+            "glasses, poor light, a second monitor or a disability. If looking at the screen "
+            "is difficult for you, ask for another arrangement before you agree.",
+            "purpose": "So an examiner knows when to look at the live picture. Looking away "
+            "has many ordinary reasons, does not end your exam or change your result, and is "
+            "never treated as proof of anything.",
+        },
+        {
             "key": "exam_exit_rule",
             "exam": True,
             "title": "10-second return rule",
@@ -288,7 +303,7 @@ NOTICE_BODY: dict[str, Any] = {
         "continuous recording begins only when you press Start."
     ),
     "exam_never": [
-        "No exam event is treated as proof of anything. Leaving the page, a dropped "
+        "No exam event is treated as proof of anything. Leaving the page, looking away, a dropped "
         "connection, a blocked paste or a listed app is shown to reviewers as what happened "
         "and for how long. It is never turned into a judgement about you.",
         "Nothing rejects a candidate automatically. A pass mark only labels a result as "
@@ -487,6 +502,7 @@ def exam_scopes_for(safeguards: dict[str, Any]) -> list[str]:
         "exam_fullscreen": bool(safeguards.get("fullscreen")),
         "exam_screen_share": bool(safeguards.get("screen_share")),
         "exam_group_room": bool(safeguards.get("group_room")),
+        "exam_look_away": bool(safeguards.get("look_away")),
         "exam_exit_rule": bool(safeguards.get("exit_rule")),
         "exam_copy_block": bool(safeguards.get("copy_block")),
         "exam_watermark": bool(safeguards.get("watermark")),
