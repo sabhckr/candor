@@ -54,8 +54,8 @@ scripts/jenkins-local.sh up           # http://localhost:8480, user "admin"
 
 The password is in `deploy/jenkins/.env`. The job `candor` looks for new commits on `main`
 every five minutes. For each it waits for GitHub's test results, builds the images and
-deploys to the local cluster; tick `FULL_TESTS` to run every test here too. If
-the new version does not start, it puts the previous one back.
+deploys to the local cluster; tick `FULL_TESTS` to run every test here too. If the new
+version does not start, `deploy/release.sh` puts back the exact version that was running.
 
 The job must only build branches you trust: it controls Docker on its machine.
 

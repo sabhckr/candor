@@ -52,4 +52,5 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
 # ingress). With "*" the first address in the header would win, and a client could write
 # any address there to get round the per-address rate limits.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", \
+     "--timeout-graceful-shutdown", "10", \
      "--forwarded-allow-ips", "127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"]
