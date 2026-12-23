@@ -29,7 +29,7 @@ from app.models import (
 from app.models.enums import ActorType, EmailStatus, ExamState, JobStatus, Role
 from app.services import audit, email, evidence, exam_runtime, jobs
 from app.services import exam_sessions as sessions
-from tests.conftest import ORIGIN, Staff, make_org, make_user
+from tests.conftest import IS_PG, ORIGIN, Staff, make_org, make_user
 from tests.exam_helpers import (
     GOOD_DEVICE,
     JPEG,
@@ -1942,3 +1942,83 @@ def test_a_submit_at_the_same_moment_as_the_deadline_sweep_ends_the_sitting_once
         assert (es.submitted_at is not None) == (ends[0] == "submitted")
     ok, _ = audit.verify_chain(db, db.get(ExamSession, ids[0]).org_id)
     assert ok
+
+
+# ------------------------------------------------------------------ the last instant
+
+
+def test_an_answer_is_refused_once_the_deadline_has_passed_even_if_read_before(app_client, hr, db):
+    """The answer request read the sitting while it was running; by the time it saves,
+    the deadline has passed. The save re-reads the sitting and is refused."""
+    from app.core.db import get_db
+
+    s, _exam, _row = ready(hr, app_client.app)
+    paper = s.start()
+    sid = db.scalar(select(ExamSession)).id
+    a = next(get_db())
+    try:
+        es_a = a.get(ExamSession, sid)
+        exam_runtime.require_running(a, es_a)  # passes: still running
+        # Meanwhile the deadline passes (written by another connection).
+        db.expire_all()
+        es = db.get(ExamSession, sid)
+        es.deadline_at = utcnow() - timedelta(seconds=1)
+        db.commit()
+        with pytest.raises(Exception) as err:
+            exam_runtime.save_answer(a, es_a, 0, right(paper, 0), uuid.uuid4().hex, None)
+        assert getattr(err.value, "status_code", None) == 409
+    finally:
+        a.rollback()
+        a.close()
+
+
+@pytest.mark.skipif(not IS_PG, reason="row locks need PostgreSQL")
+def test_an_answer_saved_as_the_sitting_ends_is_scored(app_client, hr, db):
+    """A save in progress while the sitting is ended (deadline sweep or hand-in): the end
+    waits for the save, then marks it, so what the report shows is what is scored."""
+    import threading
+
+    from sqlalchemy import text
+
+    from app.core.db import get_db
+    from app.models import ExamResult
+
+    s, _exam, _row = ready(hr, app_client.app)
+    paper = s.start()
+    sid = db.scalar(select(ExamSession)).id
+    a = next(get_db())
+    b = next(get_db())
+    done = threading.Event()
+    errors: list[BaseException] = []
+
+    def end_it() -> None:
+        try:
+            b.execute(text("SET lock_timeout = '20s'"))
+            exam_runtime.finish(b, b.get(ExamSession, sid), ExamState.SUBMITTED)
+            b.commit()
+        except BaseException as exc:  # noqa: BLE001 (reported below)
+            errors.append(exc)
+        finally:
+            done.set()
+
+    try:
+        es_a = a.get(ExamSession, sid)
+        exam_runtime.require_running(a, es_a)
+        exam_runtime.save_answer(a, es_a, 0, right(paper, 0), uuid.uuid4().hex, None)
+        a.flush()  # the save holds the sitting's row
+        t = threading.Thread(target=end_it)
+        t.start()
+        # The end must wait for the save rather than mark without it.
+        assert not done.wait(1.5)
+        a.commit()
+        t.join(30)
+        assert not errors, errors
+    finally:
+        a.close()
+        b.close()
+    db.expire_all()
+    res = db.scalar(select(ExamResult).where(ExamResult.session_id == sid))
+    assert res is not None and res.correct == 1
+    rep = hr.get(f"/api/exam-sittings/{sid}").json()
+    assert rep["result"]["correct"] == 1
+    assert rep["questions"][0]["chosen"] == rep["questions"][0]["correct"]

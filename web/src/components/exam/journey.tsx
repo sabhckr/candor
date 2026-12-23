@@ -87,6 +87,23 @@ export function ExamJourney({ portal: me, refreshMe }: { portal: Portal; refresh
   // If the candidate leaves before starting, a screen shared during setup is switched off.
   useEffect(() => () => share.current?.stop(), []);
 
+  // Sharing stopped before the exam started (from the browser's own "Stop sharing", or the
+  // page was reloaded or left): go back to the sharing step rather than start without it.
+  const setupShareEnded = useCallback(async () => {
+    share.current = null;
+    try {
+      setP(await api<ExamPortal>("/api/candidate/exam/screen/stopped", { method: "POST" }));
+    } catch {
+      void load();
+    }
+  }, [load]);
+  const screenNeeded = Boolean(p?.safeguards.screen_share) && !(p?.waived ?? []).includes("screen_share");
+  useEffect(() => {
+    if (p?.state === "ready" && screenNeeded && (share.current === null || share.current.ended())) {
+      void setupShareEnded();
+    }
+  }, [p?.state, screenNeeded, setupShareEnded]);
+
   if (!p) {
     return (
       <CandidateFrame org={me.org_name}>
@@ -97,8 +114,10 @@ export function ExamJourney({ portal: me, refreshMe }: { portal: Portal; refresh
 
   const steps = p.steps.map((s) => STEP_LABEL[s] ?? s);
   const step = Math.max(0, p.steps.indexOf(stepOf(p.state)));
+  // No "Your privacy" link while the exam runs: leaving this page would switch off
+  // everything the exam watches. It is there before the exam and afterwards.
   const frame = (children: React.ReactNode, wide = false) => (
-    <CandidateFrame org={p.org_name} steps={steps} step={step} wide={wide}>
+    <CandidateFrame org={p.org_name} steps={steps} step={step} wide={wide} showPrivacyLink={!running}>
       {children}
     </CandidateFrame>
   );
@@ -151,7 +170,7 @@ export function ExamJourney({ portal: me, refreshMe }: { portal: Portal; refresh
     case "device_check":
       return frame(<DeviceCheck p={p} onDone={setP} onHelp={() => setAsking(true)} />);
     case "screen_share":
-      return frame(<ScreenStep p={p} onShared={(s, next) => { share.current = s; setP(next); }} />);
+      return frame(<ScreenStep p={p} onShared={(s, next) => { share.current = s; setP(next); }} onEnded={() => void setupShareEnded()} />);
     case "ready":
       return frame(
         <ReadyStep
@@ -404,7 +423,7 @@ function DeviceCheck({ p, onDone, onHelp }: { p: ExamPortal; onDone: (p: ExamPor
   );
 }
 
-function ScreenStep({ p, onShared }: { p: ExamPortal; onShared: (s: ScreenShare, p: ExamPortal) => void }) {
+function ScreenStep({ p, onShared, onEnded }: { p: ExamPortal; onShared: (s: ScreenShare, p: ExamPortal) => void; onEnded: () => void }) {
   const rule = Boolean(p.safeguards.exit_rule);
   const room = Boolean(p.safeguards.group_room);
   const [busy, setBusy] = useState(false);
@@ -415,7 +434,7 @@ function ScreenStep({ p, onShared }: { p: ExamPortal; onShared: (s: ScreenShare,
     setError("");
     let s: ScreenShare;
     try {
-      s = await startScreenShare(() => undefined);
+      s = await startScreenShare(onEnded);
     } catch {
       setError("Your browser did not start sharing. Press the button again and choose your entire screen.");
       setBusy(false);

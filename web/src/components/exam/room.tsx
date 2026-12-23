@@ -103,6 +103,10 @@ export function ExamRoom({
   const awayRef = useRef<{ reason: AwayReason; until: number } | null>(null);
   // What the page holds right now. The screen is filled in when the exam starts below.
   const media = useRef({ screen: false, camera: !needs.camera, microphone: !needs.microphone });
+  // The camera and microphone count only once the room has opened them (or given up), so
+  // the first check after Start does not report "camera stopped" while the browser is
+  // still turning them on or asking for permission.
+  const devicesKnown = useRef(!needs.camera && !needs.microphone);
   const inflight = useRef(false);
   const lastPoke = useRef(0);
   const checkTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -231,7 +235,7 @@ export function ExamRoom({
   useEffect(() => {
     check.current = () => {
       if (!rule || ended.current || inflight.current) return;
-      const reason = awayReason(readPresence(media.current), needs);
+      const reason = awayReason(readPresence(media.current), devicesKnown.current ? needs : { ...needs, camera: false, microphone: false });
       const isAway = awayRef.current !== null;
       if (reason && !isAway) {
         inflight.current = true;
@@ -280,6 +284,11 @@ export function ExamRoom({
   // Everything that runs for the length of the exam starts here and stops in `stopAll`.
   useEffect(() => {
     applyClock(initialPaper.clock as unknown as ServerClock);
+    // The share started during setup: from now on, this page is told when it ends (the
+    // browser's "Stop sharing"), so the exam pauses or the return countdown starts. If it
+    // already ended between setup and now, it counts as not shared.
+    if (shareRef.current?.ended()) shareRef.current = null;
+    shareRef.current?.setOnEnded(() => void shareStopped());
     media.current.screen = shareRef.current !== null;
     reporter.start();
     const tick = setInterval(() => {
@@ -381,6 +390,7 @@ export function ExamRoom({
         token: () => api<{ url: string; token: string }>("/api/candidate/exam/room-token", { method: "POST" }),
         onStatus: setRoomStatus,
         onDevices: (d) => {
+          devicesKnown.current = true;
           media.current.camera = d.camera || !needs.camera;
           media.current.microphone = d.microphone || !needs.microphone;
           setDevices(d);
@@ -393,6 +403,14 @@ export function ExamRoom({
       liveRoom.current = r;
       void r.start().then(() => r.setScreen(shareRef.current?.stream.getVideoTracks()[0] ?? null));
     }
+    // If the browser never answers (a permission prompt left open), the camera and
+    // microphone count anyway after a minute.
+    const devicesDeadline = needs.camera || needs.microphone
+      ? setTimeout(() => {
+          devicesKnown.current = true;
+          schedule(0);
+        }, 60_000)
+      : null;
     const online = () => queue.retryNow();
     window.addEventListener("online", online);
     // Closing or reloading the page while answers are still unsent would lose them.
@@ -402,8 +420,19 @@ export function ExamRoom({
     window.addEventListener("beforeunload", beforeUnload);
 
     stopAll.current = () => {
+      // The page is going away while the exam still runs (not by Submit or the server
+      // ending it): under the return rule this is leaving the exam, so the server is told
+      // at once and its countdown starts, as when the tab is hidden.
+      if (rule && !ended.current) {
+        void api("/api/candidate/exam/away", {
+          method: "POST",
+          body: { reason: "hidden", event_id: eventId() },
+          keepalive: true,
+        }).catch(() => undefined);
+      }
       clearInterval(tick);
       if (reshare) clearTimeout(reshare);
+      if (devicesDeadline) clearTimeout(devicesDeadline);
       if (watch) clearInterval(watch);
       if (checkTimer.current) clearTimeout(checkTimer.current);
       document.removeEventListener("visibilitychange", onHide);
@@ -477,7 +506,14 @@ export function ExamRoom({
     setBusy(true);
     setError("");
     try {
-      await queue.flush();
+      // Every answer must reach the server before handing in, including one still on its way
+      // or waiting to retry after a network blip.
+      const saved = await queue.drain();
+      if (!saved && !queue.halted) {
+        setError("Some answers have not reached the server yet. Check your connection, then press Submit again.");
+        setBusy(false);
+        return;
+      }
       await reporter.flush();
       await api("/api/candidate/exam/submit", { method: "POST" });
       finish();

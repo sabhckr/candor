@@ -8,6 +8,11 @@ export interface ScreenShare {
   stream: MediaStream;
   surface: Surface;
   stop: () => void;
+  /** Whether sharing has ended (stopped from the browser's own bar, or the screen went away). */
+  ended: () => boolean;
+  /** Who is told when sharing ends from outside this page. The setup steps hand the share
+   * on to the exam page, which then takes over this handler. */
+  setOnEnded: (fn: () => void) => void;
 }
 
 export function screenShareSupported(): boolean {
@@ -26,6 +31,7 @@ export async function startScreenShare(onEnded: () => void): Promise<ScreenShare
   const raw = (track.getSettings() as MediaTrackSettings & { displaySurface?: string }).displaySurface;
   const surface: Surface = raw === "monitor" || raw === "window" || raw === "browser" ? raw : "unknown";
   let stopped = false;
+  let handler = onEnded;
   const stop = () => {
     if (stopped) return;
     stopped = true;
@@ -34,8 +40,16 @@ export async function startScreenShare(onEnded: () => void): Promise<ScreenShare
   track.addEventListener("ended", () => {
     if (!stopped) {
       stopped = true;
-      onEnded();
+      handler();
     }
   });
-  return { stream, surface, stop };
+  return {
+    stream,
+    surface,
+    stop,
+    ended: () => stopped || track.readyState === "ended",
+    setOnEnded: (fn) => {
+      handler = fn;
+    },
+  };
 }

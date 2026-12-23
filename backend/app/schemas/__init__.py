@@ -275,6 +275,10 @@ class ConsentIn(BaseModel):
     notice_version: str
     notice_sha256: str
     agree: bool
+    # The categories the agreement listed when the candidate read it (NoticeOut's
+    # required_scopes). If the hiring team switched a check on or off meanwhile, the
+    # decision is refused, so nobody agrees to monitoring they were not shown.
+    required_scopes: list[str] | None = Field(default=None, max_length=50)
 
 
 class CameraResult(BaseModel):

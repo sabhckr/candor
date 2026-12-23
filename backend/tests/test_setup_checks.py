@@ -578,3 +578,39 @@ def test_phone_moves_are_reported_at_most_every_30_s():
     for t in (0, 5000, 20000, 31000):
         out += e.feed(SignalKind.PHONE, t, {"state": "moved", "motion": 1.0})
     assert [d.t_ms for d in out] == [0, 31000]
+
+
+def test_agreeing_is_refused_if_checks_changed_while_reading(
+    client: TestClient, org_setup: Any
+) -> None:
+    """HR switches on screen sharing while the candidate is reading the agreement: their
+    Agree (for the categories they were shown) is refused, nothing is recorded, and they
+    can agree to the current list once they have read it."""
+    room = Room(client, agree=False)
+    shown = client.get("/api/candidate/notice").json()
+    r = staff_put(
+        room,
+        f"/api/interviews/{room.iv['id']}/setup-checks",
+        {"setup_checks": ["screen_share", "app_check"]},
+    )
+    assert r.status_code == 200, r.text
+    decide = {"notice_version": shown["version"], "notice_sha256": shown["sha256"], "agree": True}
+    r = room.cand_post(
+        "/api/candidate/consent", {**decide, "required_scopes": shown["required_scopes"]}
+    )
+    assert r.status_code == 409
+    me = client.get("/api/candidate/me").json()
+    assert me["consent"] is None
+    current = client.get("/api/candidate/notice").json()
+    assert "screen_share" in current["required_scopes"]
+    r = room.cand_post(
+        "/api/candidate/consent", {**decide, "required_scopes": current["required_scopes"]}
+    )
+    assert r.status_code == 201
+    assert r.json()["decisions"]["screen_share"] is True
+    # Asking for an alternative is never refused for this reason.
+    r = room.cand_post(
+        "/api/candidate/consent",
+        {**decide, "agree": False, "required_scopes": shown["required_scopes"]},
+    )
+    assert r.status_code == 201
