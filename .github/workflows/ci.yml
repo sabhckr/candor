@@ -39,3 +39,42 @@ jobs:
       - run: npm test
       - run: npm run typecheck && npm run lint && npm run build
 
+  # The real images: built, started together, signed in to and scanned. From main they are
+  # then published under the commit's id, for deploy/k8s/overlays/production.
+  images:
+    needs: [backend, web]
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    env: { CANDOR_IMAGE_TAG: "${{ github.sha }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/docker-env.sh
+      - run: docker compose up --build --wait --wait-timeout 300
+      - run: scripts/docker-smoke.sh
+      - if: failure()
+        run: docker compose logs --tail 100
+      - name: Scan for known vulnerabilities that have a fix
+        run: |
+          for image in candor-api candor-web; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest \
+              image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image:$GITHUB_SHA"
+          done
+      - name: Publish
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env: { TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for image in candor-api candor-web; do
+            target="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$image:$GITHUB_SHA"
+            docker tag "$image:$GITHUB_SHA" "$target" && docker push "$target"
+          done
+
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for overlay in local production; do
+            kubectl kustomize deploy/k8s/overlays/$overlay |
+              docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0 -strict -summary
+          done
