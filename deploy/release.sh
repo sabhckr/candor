@@ -25,15 +25,24 @@ ok=yes
 for app in "${apps[@]}"; do
   "${k[@]}" rollout status "deployment/$app" --timeout="$timeout" || { ok=no; break; }
 done
-if [ $ok = yes ]; then
-  # Through the website to the API and its database.
+# Through the website to the API and its database. For some seconds after a rollout the
+# cluster may still send requests to a copy that is stopping, so one miss is not a failure.
+healthy() {
   "${k[@]}" exec deployment/web -- node -e \
-    'fetch("http://web/api/health").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))' || ok=no
+    'fetch("http://web/api/health",{signal:AbortSignal.timeout(5000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))' \
+    2>/dev/null
+}
+if [ $ok = yes ]; then
+  ok=no
+  for try in $(seq 15); do
+    if healthy; then ok=yes; echo "Healthy (check $try)."; break; fi
+    sleep 2
+  done
 fi
 if [ $ok = yes ]; then echo "Released $tag."; exit 0; fi
 
 "${k[@]}" get pods
-echo "Version $tag did not start. Putting the previous version back."
+echo "Version $tag did not start or is not healthy. Putting the previous version back."
 for i in "${!apps[@]}"; do
   [ -n "${before[$i]}" ] || continue
   "${k[@]}" rollout undo "deployment/${apps[$i]}" --to-revision="${before[$i]}"
