@@ -19,7 +19,8 @@ trap 'kill "$PID" 2>/dev/null; rm -f "$LOG"' EXIT
 
 URL=""
 for _ in $(seq 1 45); do
-  URL="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
+  # api.trycloudflare.com is Cloudflare's own address, which appears in its error messages.
+  URL="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | grep -vF '//api.' | head -1 || true)"
   [ -n "$URL" ] && break
   kill -0 "$PID" 2>/dev/null || break
   sleep 1
