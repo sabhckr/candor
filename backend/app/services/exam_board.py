@@ -20,6 +20,7 @@ from app.models import (
     Exam,
     ExamAnswer,
     ExamException,
+    ExamRecording,
     ExamResult,
     ExamReview,
     ExamSession,
@@ -34,11 +35,13 @@ from app.schemas.exams import (
     CandidateRowOut,
     EventOut,
     EvidenceOut,
+    ExamRecordingOut,
+    PeriodOut,
     ReportOut,
     ReportQuestionOut,
     SittingRowOut,
 )
-from app.services import exam_labels, exam_runtime
+from app.services import exam_labels, exam_periods, exam_recordings, exam_runtime
 from app.services import exam_sessions as sessions
 from app.services.email import latest_email
 from app.services.exam_runtime import WORTH_A_LOOK
@@ -51,6 +54,9 @@ DECISION_LABELS = {
     "hold": "On hold",
     "not_advance": "Do not advance",
 }
+# What the examiners are alerted to: a warning the candidate was shown, or leaving.
+STRICT = ("warning_strict", "left_exam", "screen_share_stopped", "connection_lost")
+WARNINGS = (*STRICT, "warning_focus")
 FOCUS_EVENTS = ("page_hidden", "focus_lost", "fullscreen_left")
 BLOCK_EVENTS = (
     "copy_blocked",
@@ -192,6 +198,8 @@ def row(db: Session, es: ExamSession, now: datetime | None = None) -> SittingRow
         resit_session_id=es.resit_session_id,
         resit_of_id=es.resit_of_id,
         last_event=event_out(last) if last else None,
+        strict_warnings=sum(1 for e in events if e.type in STRICT),
+        alerts=[event_out(e) for e in events if e.type in WARNINGS][-5:],
         invitation_email=str(invitation.status) if invitation else None,
         started_at=es.started_at,
         deadline_at=clock["deadline_at"]
@@ -282,6 +290,12 @@ def report(db: Session, es: ExamSession) -> ReportOut:
         )
     ]
     decision = review.decision if review else None
+    events = events_of(db, es.id)
+    recs = db.scalars(
+        select(ExamRecording)
+        .where(ExamRecording.session_id == es.id)
+        .order_by(ExamRecording.started_at)
+    )
     return ReportOut(
         row=row(db, es),
         exam_id=exam.id,
@@ -294,7 +308,21 @@ def report(db: Session, es: ExamSession) -> ReportOut:
         question_count=len(served) or exam_question_count(exam),
         result=result_out,
         questions=questions,
-        events=[event_out(e) for e in events_of(db, es.id)],
+        events=[event_out(e) for e in events],
+        recordings=[ExamRecordingOut.model_validate(r) for r in recs],
+        recording_retention_days=exam_recordings.KEEP_DAYS,
+        periods=[
+            PeriodOut.model_validate(
+                {
+                    "group": p.group,
+                    "label": p.label,
+                    "start": p.start,
+                    "end": p.end,
+                    "strong": p.strong,
+                }
+            )
+            for p in exam_periods.periods(events, es.started_at, es.ended_at or utcnow())
+        ],
         evidence=evidence,
         evidence_retention_days=get_settings().evidence_retention_days,
         exceptions=exceptions,

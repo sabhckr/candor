@@ -8,6 +8,7 @@ import { Badge, Button, cx, ErrorText, NotYetBuilt } from "@/components/ui";
 import { api, ApiError, type Exam, type Job, type Question, type Safeguards } from "@/lib/api";
 import {
   CAMERA_EVIDENCE,
+  chooseEvidence,
   DEFAULT_SAFEGUARDS,
   fixedTotal,
   perTopicTotal,
@@ -431,10 +432,10 @@ export function ExamEditor({ existing = false }: { existing?: boolean }) {
               CANDOR_LIVEKIT_API_KEY and CANDOR_LIVEKIT_API_SECRET.
             </p>
           )}
-          {(d.safeguards.helper || d.safeguards.camera_evidence === "video") && (
-            <NotYetBuilt title="Desktop helper and video recording in exams">
-              These two are saved with the exam but are not available for exams yet. Candidates cannot be
-              invited while either is switched on. Snapshots, screen sharing and every other safeguard work.
+          {d.safeguards.helper && (
+            <NotYetBuilt title="Desktop helper in exams">
+              This is saved with the exam but is not available yet. Candidates cannot be invited while it is
+              switched on. Every other safeguard works.
             </NotYetBuilt>
           )}
           {d.safeguards.helper && (
@@ -461,7 +462,7 @@ export function ExamEditor({ existing = false }: { existing?: boolean }) {
                 const on = (d.safeguards.camera_evidence ?? "none") === c.key;
                 return (
                   <label key={c.key} className={cx("flex cursor-pointer gap-3 rounded-xl border p-3 text-sm", on ? "border-accent bg-accent-soft/50" : "border-line hover:bg-sunken/50")}>
-                    <input type="radio" name="camera_evidence" className="mt-0.5 accent-[var(--color-accent)]" checked={on} onChange={() => setGuard({ camera_evidence: c.key })} />
+                    <input type="radio" name="camera_evidence" className="mt-0.5 accent-[var(--color-accent)]" checked={on} onChange={() => set({ safeguards: chooseEvidence(d.safeguards, c.key) })} />
                     <span><span className="font-medium">{c.label}</span><span className="block text-muted">{c.help}</span></span>
                   </label>
                 );

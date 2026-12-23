@@ -466,6 +466,26 @@ class Recording(Base):
     finalised_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
 
+class ExamRecording(Base):
+    """An encrypted recording of the candidate's camera and microphone during an exam."""
+
+    __tablename__ = "exam_recordings"
+
+    id: Mapped[uuid.UUID] = _pk()
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("exam_sessions.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default=RecordingStatus.RECORDING)
+    mime_type: Mapped[str] = mapped_column(String(80))
+    # Server time of the first frame, which places the activity record on the recording.
+    started_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _created()
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    storage_key: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    wrapped_key: Mapped[str] = mapped_column(String(200))
+
+
 # --------------------------------------------------------------------- audit
 
 
@@ -520,6 +540,7 @@ __all__ = [
     "DeviceCheck",
     "EmailMessage",
     "EvidenceItem",
+    "ExamRecording",
     "Exam",
     "ExamAnswer",
     "ExamException",

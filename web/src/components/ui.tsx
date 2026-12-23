@@ -173,6 +173,11 @@ export function formatWhen(iso: string, opts: Intl.DateTimeFormatOptions = {}) {
   }).format(new Date(iso));
 }
 
+/** Only the time, with seconds: for lists of events within one day. */
+export function formatClock(iso: string) {
+  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(iso));
+}
+
 export function relativeFromNow(iso: string) {
   const diff = new Date(iso).getTime() - Date.now();
   const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });

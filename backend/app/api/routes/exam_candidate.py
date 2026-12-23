@@ -40,8 +40,15 @@ from app.core.config import get_settings
 from app.core.db import as_utc, get_db
 from app.core.ratelimit import get_limiter
 from app.core.security import constant_time_equals
-from app.models import CandidateSession, DeviceCheck, EvidenceItem, ExamSession, Interview
-from app.models.enums import AssessmentKind
+from app.models import (
+    CandidateSession,
+    DeviceCheck,
+    EvidenceItem,
+    ExamRecording,
+    ExamSession,
+    Interview,
+)
+from app.models.enums import AssessmentKind, RecordingStatus
 from app.realtime.bus import bus
 from app.realtime.exam_bus import publish_exam
 from app.realtime.hub import in_db
@@ -54,13 +61,15 @@ from app.schemas.exams import (
     ClientEventsIn,
     ExamDeviceCheckIn,
     ExamPortalOut,
+    ExamRecordingOut,
     PaperOut,
+    RecordingStart,
     ResitRequestIn,
     RoomTokenOut,
     ScreenIn,
     TokenIn,
 )
-from app.services import evidence, exam_runtime, livekit
+from app.services import evidence, exam_recordings, exam_runtime, livekit, recordings
 from app.services import exam_sessions as sessions
 from app.services.email import latest_email, refuse_if_just_sent
 from app.services.exam_sessions import ENDED, RUNNING, ApprovalError, S
@@ -584,6 +593,72 @@ async def snapshot(
         db.commit()
 
     await in_db(work)
+
+
+@router.post("/candidate/exam/recordings", response_model=ExamRecordingOut, status_code=201)
+def start_recording(
+    body: RecordingStart,
+    sess: CandidateSession = Depends(get_candidate_session),
+    db: Session = Depends(get_db),
+) -> ExamRecording:
+    iv, es = _sitting(sess, db)
+    if not sessions.scope_on(iv, "exam_video"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "this exam does not record the camera")
+    sessions.require_agreement(db, iv)
+    _limit("recording-start", es.id, 6)
+    exam_runtime.require_running(db, es)
+    rec = exam_recordings.start(db, es, body.mime_type)
+    db.commit()
+    return rec
+
+
+@router.put("/candidate/exam/recordings/{recording_id}/chunks/{seq}", status_code=204)
+async def recording_chunk(
+    recording_id: uuid.UUID,
+    seq: int,
+    request: Request,
+    sess: CandidateSession = Depends(get_candidate_session),
+) -> None:
+    if not 0 <= seq < 100_000:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "bad sequence number")
+    data = bytearray()
+    async for part in request.stream():
+        data += part
+        if len(data) > recordings.MAX_CHUNK_BYTES:
+            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "chunk too large")
+    if not data:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "empty chunk")
+    interview_id = sess.interview_id
+
+    def work(db: Session) -> None:
+        iv = db.get(Interview, interview_id)
+        if iv is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+        es = sessions.require_session(db, iv)
+        sessions.require_agreement(db, iv)
+        # One every 4 seconds normally; more when a page catches up after losing its
+        # connection.
+        _limit("recording-chunk", es.id, 300)
+        exam_recordings.store(
+            db, exam_recordings.open_recording(db, es, recording_id), seq, bytes(data)
+        )
+        db.commit()
+
+    await in_db(work)
+
+
+@router.post("/candidate/exam/recordings/{recording_id}/finish", response_model=ExamRecordingOut)
+def finish_recording(
+    recording_id: uuid.UUID,
+    sess: CandidateSession = Depends(get_candidate_session),
+    db: Session = Depends(get_db),
+) -> ExamRecording:
+    _iv, es = _sitting(sess, db)
+    rec = exam_recordings.open_recording(db, es, recording_id)
+    rec.status = RecordingStatus.FINALISING
+    db.commit()
+    exam_recordings.finalise_later(rec.id)
+    return rec
 
 
 @router.post("/candidate/exam/submit", response_model=ExamPortalOut)

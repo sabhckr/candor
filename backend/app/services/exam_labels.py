@@ -128,6 +128,15 @@ AWAY_WORDS: dict[str, str] = {
 # Directions are the candidate's own, sent as numbers (web/src/lib/exam/look-away.ts).
 LOOK_WORDS: dict[int, str] = {1: "to the left", 2: "to the right", 3: "down", 4: "up"}
 
+# Why the candidate was shown a warning, sent as a number (web/src/lib/exam/warnings.ts).
+WARNING_WORDS: dict[int, str] = {
+    1: "not visible to the camera",
+    2: "left the exam window",
+    3: "camera or microphone stopped",
+    4: "looking away from the screen",
+    5: "talking or sound nearby",
+}
+
 # One template per event type. `{dur}`, `{q}` and `{times}` are filled from the details.
 EVENT_LABELS: dict[str, str] = {
     "answer_selected": "Answered {q}",
@@ -172,6 +181,13 @@ EVENT_LABELS: dict[str, str] = {
     "looked_back": "Looked back at the screen; looked {way}{dur}",
     "face_not_seen": "Face out of view of the camera",
     "face_seen_again": "Face in view again; out of view{dur}",
+    "talking_started": "Talking or sound near the microphone",
+    "talking_stopped": "Quiet again; talking or sound{dur}",
+    "warning_strict": "Strict warning shown to the candidate: {warn}",
+    "warning_focus": "Reminder to stay focused shown to the candidate: {warn}",
+    "warning_over": "Back after a strict warning ({warn}){dur}",
+    "recording_started": "Camera recording started",
+    "recording_unavailable": "Camera recording could not run",
     "look_away_unavailable": "Looking-away notes could not run on this computer",
     "resit_requested": "Asked the hiring team for a new sitting",
     "resit_given": "The hiring team gave a new sitting",
@@ -194,7 +210,8 @@ def label(ev: SessionEvent) -> str:
     dur = _dur(d.get("duration_ms", d.get("paused_ms")))
     why = AWAY_WORDS.get(str(d.get("reason")), "the exam was not in front")
     way = LOOK_WORDS.get(d.get("direction", 0), "away")
-    return tpl.format(q=_q(d), dur=dur, times=_times(d), why=why, way=way)
+    warn = WARNING_WORDS.get(d.get("reason", 0), "see the activity record")
+    return tpl.format(q=_q(d), dur=dur, times=_times(d), why=why, way=way, warn=warn)
 
 
 def all_strings() -> list[str]:
@@ -202,17 +219,23 @@ def all_strings() -> list[str]:
     sample = {"position": 6, "duration_ms": 42_000, "paused_ms": 61_000, "count": 3}
     filled = [
         t.format(
-            q=_q(sample), dur=_dur(sample["duration_ms"]), times=_times(sample), why=why, way=way
+            q=_q(sample),
+            dur=_dur(sample["duration_ms"]),
+            times=_times(sample),
+            why=why,
+            way=way,
+            warn=warn,
         )
         for t in EVENT_LABELS.values()
         for why in AWAY_WORDS.values()
         for way in (*LOOK_WORDS.values(), "away")
+        for warn in (*WARNING_WORDS.values(), "see the activity record")
     ]
     return [
         *CHIPS.values(),
         *CHIP_HELP.values(),
         *STATE_LABELS.values(),
-        *filled,
+        *dict.fromkeys(filled),  # each once: most labels use only one of the parts
         *AWAY_WORDS.values(),
         "Screen sharing stopped",
         ORDINARY_REASONS,

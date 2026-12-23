@@ -5,7 +5,8 @@
  * them large and hear them; Esc (or "Back to all") returns to everyone. Sound is off for
  * everyone else unless an examiner turns it on, one candidate at a time.
  *
- * Receive-only and hidden: candidates do not see the examiners, and nothing is recorded.
+ * Receive-only and hidden: candidates do not see the examiners. This view records nothing; an
+ * exam that records the camera does so from the candidate's own browser.
  * Joining the room and opening a candidate are both written to the audit log.
  */
 
@@ -20,9 +21,10 @@ import {
   RoomEvent,
   Track,
 } from "livekit-client";
+import { AlertFeed } from "@/components/exam/alerts";
 import { ExamTabs } from "@/components/exam/exam-tabs";
-import { Badge, Button, cx, ErrorText } from "@/components/ui";
-import { api, type Exam, type SittingRow } from "@/lib/api";
+import { Badge, Button, cx, ErrorText, formatClock } from "@/components/ui";
+import { api, type Exam, type ExamEventRow, type SittingRow } from "@/lib/api";
 import { canManageHiring, useStaffSession } from "@/lib/staff-session";
 import { roomTiles, type RoomTile } from "@/lib/exam/room-grid";
 
@@ -226,7 +228,7 @@ export function LiveRoom() {
                 "Connecting…"
               )}
             </Badge>
-            {inRoom} of {tiles.length} {tiles.length === 1 ? "candidate" : "candidates"} connected. Candidates cannot see you or each other. Nothing is recorded.
+            {inRoom} of {tiles.length} {tiles.length === 1 ? "candidate" : "candidates"} connected. Candidates cannot see you or each other. {exam?.safeguards.camera_evidence === "video" ? "Their cameras and microphones are recorded." : "Nothing is recorded."}
           </p>
         </div>
         {focused && (
@@ -237,6 +239,7 @@ export function LiveRoom() {
       </div>
       <ExamTabs id={id} groupRoom />
       <ErrorText>{error}</ErrorText>
+      <AlertFeed rows={rows} onOpen={open} />
 
       {focused ? (
         <Spotlight tile={focused} participant={participants.get(focused.row.session_id)} />
@@ -359,6 +362,7 @@ function Tile({
       <div className="flex items-center gap-2 px-3 py-2 text-xs">
         <Badge tone={CHIP_TONE[r.chip] ?? "neutral"}>{r.chip_label}</Badge>
         {r.away_until && <AwayCount until={r.away_until} />}
+        {(r.strict_warnings ?? 0) > 0 && <span className="font-medium text-danger">{r.strict_warnings} strict</span>}
         <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-ink-2">
           <input type="checkbox" className="accent-[var(--color-accent)]" checked={listening} disabled={!tile.inRoom} onChange={(e) => onListen(e.target.checked)} />
           Listen
@@ -376,6 +380,38 @@ function AwayCount({ until }: { until: string }) {
   }, []);
   const s = Math.max(0, Math.ceil((new Date(until).getTime() - now) / 1000));
   return <span className="tabular font-medium text-danger" role="timer" aria-label={`${s} seconds left to return`}>{s} s</span>;
+}
+
+/** Everything recorded for the opened candidate, newest first, while the exam runs. */
+function LiveRecord({ row }: { row: SittingRow }) {
+  const [events, setEvents] = useState<ExamEventRow[]>([]);
+  const sid = row.session_id;
+  useEffect(() => {
+    let stale = false;
+    const load = () =>
+      api<ExamEventRow[]>(`/api/exam-sittings/${sid}/timeline`)
+        .then((all) => !stale && setEvents(all.slice(-40).reverse()))
+        .catch(() => undefined); // tried again in a moment
+    void load();
+    const t = setInterval(() => void load(), 3000);
+    return () => {
+      stale = true;
+      clearInterval(t);
+    };
+  }, [sid]);
+  return (
+    <div>
+      <p className="font-medium">Live activity record</p>
+      <ol className="mt-1 max-h-72 space-y-1 overflow-y-auto text-xs">
+        {events.map((e) => (
+          <li key={e.id} className={cx("flex gap-2", e.notable ? "font-semibold text-ink" : "text-ink-2")}>
+            <time className="shrink-0 tabular text-muted" dateTime={e.at}>{formatClock(e.at)}</time>
+            {e.label}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
 }
 
 function Spotlight({ tile, participant }: { tile: RoomTile; participant: RemoteParticipant | undefined }) {
@@ -415,7 +451,7 @@ function Spotlight({ tile, participant }: { tile: RoomTile; participant: RemoteP
             {r.away_until && <AwayCount until={r.away_until} />}
           </p>
           <p className="text-ink-2">Screen: {r.screen_share} · Full screen: {r.fullscreen} · Room: {tile.inRoom ? "connected" : "not connected"}</p>
-          {r.last_event && <p className="text-ink-2">Last event: {r.last_event.label}</p>}
+          <LiveRecord row={r} />
           <Link href={`/dashboard/exams/sittings/${r.session_id}`} className="inline-block text-accent hover:underline">Open the full record →</Link>
         </div>
       </aside>

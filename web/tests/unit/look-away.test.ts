@@ -56,8 +56,16 @@ test("a brief flicker back does not split one look into two", () => {
   assert.deepEqual(types(run([down, 3], [{}, 1], [down, 3], [{}, 4])), ["looked_away", "looked_back"]);
 });
 
-test("bending down until the face is hidden is one look; a missing face is its own note", () => {
-  assert.deepEqual(types(run([{ pitch: -30, gaze: [0, -35] }, 5], [{ face: false }, 8], [{}, 4])), ["looked_away", "looked_back"]);
+test("a face hidden for a moment while bending down is one look; gone for longer is its own note", () => {
+  const down: Look = { pitch: -30, gaze: [0, -35] };
+  assert.deepEqual(types(run([down, 5], [{ face: false }, 3], [down, 2], [{}, 4])), ["looked_away", "looked_back"]);
+  const r = run([down, 5], [{ face: false }, 8], [{}, 4]);
+  assert.deepEqual(r.out, [
+    ["looked_away", { direction: 3 }],
+    ["looked_back", { duration_ms: 5000, direction: 3 }],
+    ["face_not_seen", {}],
+    ["face_seen_again", { duration_ms: 8000 }],
+  ]);
   assert.deepEqual(types(run([{ face: false }, 8], [{}, 4])), ["face_not_seen", "face_seen_again"]);
 });
 
@@ -68,7 +76,18 @@ test("a camera above or beside the screen is this candidate's normal", () => {
   assert.deepEqual(out, []);
 });
 
-test("nothing is noted when nothing was measured (dark room, no frames)", () => {
+test("out of view is noted within five seconds, also when the camera is covered", () => {
+  assert.deepEqual(types(run([{ face: false }, 3])), []);
+  assert.deepEqual(types(run([{ face: false }, 4])), ["face_not_seen"]);
+  const out: string[] = [];
+  const w = new LookAwayWatcher((t) => out.push(t));
+  const dark = sample({ state: "unavailable", face: false });
+  dark.trackers.reason = "low light";
+  for (let i = 0; i < 5; i++) w.update(dark, i * 1000);
+  assert.deepEqual(out, ["face_not_seen"]);
+});
+
+test("nothing is noted when nothing was measured (model not running, no frames)", () => {
   assert.deepEqual(run([{ state: "unavailable", face: false }, 30], [{ fps: 0, face: false }, 30]).out, []);
 });
 

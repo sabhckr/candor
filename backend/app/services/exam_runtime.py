@@ -372,6 +372,12 @@ CLIENT_EVENTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "face_not_seen": ("exam_look_away", ()),
     "face_seen_again": ("exam_look_away", ("duration_ms",)),
     "look_away_unavailable": ("exam_look_away", ()),
+    "talking_started": ("exam_look_away", ()),
+    "talking_stopped": ("exam_look_away", ("duration_ms",)),
+    "warning_strict": ("exam_look_away", ("reason",)),
+    "warning_focus": ("exam_look_away", ("reason",)),
+    "warning_over": ("exam_look_away", ("reason", "duration_ms")),
+    "recording_unavailable": ("exam_video", ()),
 }
 
 
@@ -421,6 +427,10 @@ WORTH_A_LOOK = frozenset(
         "room_disconnected",
         "looked_away",
         "face_not_seen",
+        "talking_started",
+        "warning_strict",
+        "warning_focus",
+        "recording_unavailable",
     }
 )
 

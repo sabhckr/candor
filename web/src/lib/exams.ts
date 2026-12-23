@@ -49,12 +49,12 @@ export const SAFEGUARD_SWITCHES: { key: Switch; label: string; help: string }[] 
   {
     key: "group_room",
     label: "Live exam room",
-    help: "Every candidate's camera, microphone and screen go live to examiners, like a video call: see all at once, open one to see and hear them. Candidates cannot see each other. Never recorded. Needs a media server.",
+    help: "Every candidate's camera, microphone and screen go live to examiners, like a video call: see all at once, open one to see and hear them. Candidates cannot see each other. Not recorded, unless you choose Video recording below. Needs a media server.",
   },
   {
     key: "look_away",
-    label: "Note long looks away",
-    help: "Notes when a candidate looks down, up or to one side for several seconds, or their face is out of view, for example while using a phone. Examiners see a warning on the live board. It is approximate, cannot see the phone itself, and is never proof. Uses the live exam room's camera.",
+    label: "Warn when out of view, looking away or talking",
+    help: "Out of the camera's view or away from the exam: a strict warning over the page within 5 seconds. Looking away for long or talking: a reminder at the top. You are alerted each time and the report marks the times. It is approximate, cannot see a phone, does not judge expressions, and is never proof. Uses the live exam room.",
   },
   {
     key: "exit_rule",
@@ -85,16 +85,26 @@ export function switchSafeguard(sg: Safeguards, key: Switch, on: boolean): Safeg
   if (key === "look_away" && on) next.group_room = true;
   if (next.group_room && (key === "group_room" || key === "look_away")) next.screen_share = true;
   if (key === "screen_share" && !on) next.group_room = false;
-  if (!next.group_room) next.look_away = false;
+  if (!next.group_room) {
+    next.look_away = false;
+    if (next.camera_evidence === "video") next.camera_evidence = "none";
+  }
   if (key === "exit_rule" && on) next.fullscreen = true;
   if (key === "fullscreen" && !on) next.exit_rule = false;
   return next;
 }
 
+/** Choose what is kept from the camera. The recording uses the live room's camera and
+ * microphone, so it switches the room (and the screen sharing the room needs) on. */
+export function chooseEvidence(sg: Safeguards, kind: Safeguards["camera_evidence"]): Safeguards {
+  const next: Safeguards = { ...sg, camera_evidence: kind };
+  return kind === "video" ? { ...next, group_room: true, screen_share: true } : next;
+}
+
 export const CAMERA_EVIDENCE: { key: Safeguards["camera_evidence"]; label: string; help: string }[] = [
   { key: "none", label: "No camera evidence", help: "Only the activity record: answers, timing, page exits." },
   { key: "snapshots", label: "Snapshots", help: "A still photo at a set interval, deleted automatically after 7 days. Shows moments, not what happened between them." },
-  { key: "video", label: "Video recording", help: "Candor's encrypted recording of the camera for the whole exam." },
+  { key: "video", label: "Video recording", help: "Camera and microphone for the whole exam, encrypted, deleted after 30 days. The report marks when the candidate was out of view or left. About 0.15 GB an hour for each candidate. Switches the live exam room on." },
 ];
 
 export const SNAPSHOT_INTERVALS: Safeguards["snapshot_interval_s"][] = [60, 120, 300];

@@ -1,7 +1,7 @@
 /** The candidate's side of the live exam room: send camera, microphone and the shared
  * screen to the media server. Publish only: the token the server hands out does not allow
  * receiving anything, so this page never sees or hears other candidates or examiners.
- * Nothing is recorded. */
+ * Nothing is recorded here; an exam that records the camera uses `recorder.ts`. */
 
 import {
   ConnectionState,
@@ -44,6 +44,10 @@ export class CandidateRoom {
 
   get cameraTrack(): LocalVideoTrack | null {
     return this.camera;
+  }
+
+  get microphoneTrack(): LocalAudioTrack | null {
+    return this.microphone;
   }
 
   /** Turn on the camera and microphone (asking the browser if needed) and join. */

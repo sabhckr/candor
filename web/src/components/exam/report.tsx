@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { RecordingReview } from "@/components/exam/review-recording";
 import { Badge, Button, cx, ErrorText, formatWhen } from "@/components/ui";
 import { api, type ExamReport } from "@/lib/api";
+import { duringStrong } from "@/lib/exam/review";
 import { canManageHiring, useStaffSession } from "@/lib/staff-session";
 
 interface Result {
@@ -136,6 +138,8 @@ export function SittingReport() {
         <div className="card p-6 text-sm text-muted">This sitting has not been marked yet. It is marked the moment it is submitted or its time runs out.</div>
       )}
 
+      <RecordingReview rep={rep} />
+
       <section aria-labelledby="tl-title" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="tl-title" className="font-display text-2xl">Activity timeline</h2>
@@ -150,7 +154,7 @@ export function SittingReport() {
         </p>
         <ol className="card divide-y divide-line">
           {events.map((e) => (
-            <li key={e.id} className="flex gap-3 px-4 py-2 text-sm">
+            <li key={e.id} className={cx("flex gap-3 px-4 py-2 text-sm", duringStrong(e.at, rep.periods ?? []) && "border-l-4 border-danger bg-danger-soft font-bold")}>
               <time className="w-24 shrink-0 text-muted tabular" dateTime={e.at}>{clock(e.at)}</time>
               <span className={cx(e.notable && "font-medium")}>{e.label}</span>
               {e.notable && <span className="ml-auto"><Badge tone="warn">worth a look</Badge></span>}

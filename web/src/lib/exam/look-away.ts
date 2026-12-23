@@ -18,7 +18,9 @@ type Direction = keyof typeof DIRECTION;
 export const LEARN_SECONDS = 15;
 export const DOWN_MS = 4000;
 export const SIDE_MS = 6000;
-export const NO_FACE_MS = 5000;
+/** Warned within five seconds of leaving the picture: measurements come once a second, and
+ * the second in which someone leaves can still count as in view. */
+export const NO_FACE_MS = 2500;
 /** Seconds back at the screen before a look away counts as over (tracking flickers). */
 const BACK_MS = 1500;
 /** Degrees from the candidate's normal position. Webcams measure a downward look as smaller
@@ -48,6 +50,7 @@ export class LookAwayWatcher {
   private normal: { head: Angles; gaze: Angles | null } | null = null;
   private current: { kind: Direction | "no_face"; since: number; reported: boolean } | null = null;
   private backSince: number | null = null;
+  private goneSince: number | null = null;
   private report: LookReport;
 
   constructor(report: LookReport) {
@@ -57,13 +60,22 @@ export class LookAwayWatcher {
   update(s: VisualSample, atMs: number): void {
     const kind = this.classify(s);
     if (kind === null) {
+      this.goneSince = null;
       if (!this.current) return;
       this.backSince ??= atMs;
       if (atMs - this.backSince >= BACK_MS) this.close(this.backSince);
       return;
     }
     this.backSince = null;
-    // Bending over a phone often hides the face: down and "no face" are one look away.
+    if (kind !== "no_face") this.goneSince = null;
+    else this.goneSince ??= atMs;
+    // Bending over a phone often hides the face for a moment: down and "no face" are one look
+    // away, until the face has been gone long enough to count as out of view.
+    if (this.current?.kind === "down" && this.goneSince !== null && atMs - this.goneSince >= NO_FACE_MS) {
+      const since = this.goneSince;
+      this.close(since);
+      this.current = { kind: "no_face", since, reported: false };
+    }
     const same = this.current && (this.current.kind === kind || (this.current.kind === "down" && kind === "no_face"));
     if (!same) {
       this.close(atMs);
@@ -87,6 +99,7 @@ export class LookAwayWatcher {
     const c = this.current;
     this.current = null;
     this.backSince = null;
+    this.goneSince = null;
     if (!c?.reported) return;
     const duration_ms = Math.max(0, Math.round(atMs - c.since));
     if (c.kind === "no_face") this.report("face_seen_again", { duration_ms });
@@ -94,7 +107,9 @@ export class LookAwayWatcher {
   }
 
   private classify(s: VisualSample): Direction | "no_face" | null {
-    // No frames, or too dark to measure: say nothing.
+    // Too dark to see anyone, or the camera covered: out of view.
+    if (s.fps > 0 && s.trackers.reason === "low light" && s.face_visible === 0) return "no_face";
+    // No frames or no measurement: say nothing.
     if (s.trackers.face !== "ok" || s.fps === 0) return null;
     if (s.face_visible < 0.3 || !s.head) return "no_face";
     const head = { yaw: s.head.yaw, pitch: s.head.pitch };

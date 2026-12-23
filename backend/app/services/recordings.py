@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -221,6 +222,37 @@ def read_range(ref: RecordingRef, storage_key: str, start: int, end: int) -> byt
             out += plain
         offset = start - (start // block) * block
         return bytes(out[offset : offset + (end - start + 1)])
+
+
+_RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
+MAX_RANGE = 4 << 20
+
+
+@dataclass
+class Slice:
+    start: int
+    end: int
+    size: int
+    partial: bool
+
+
+def parse_range(header: str | None, size: int) -> Slice | None:
+    """The bytes a Range header asks for (at most `MAX_RANGE`), or None if it is invalid."""
+    if not header:
+        end = min(size, MAX_RANGE) - 1
+        return Slice(0, end, size, end + 1 < size)
+    m = _RANGE.match(header.strip())
+    if m is None or (not m.group(1) and not m.group(2)):
+        return None
+    if m.group(1):
+        start = int(m.group(1))
+        end = int(m.group(2)) if m.group(2) else size - 1
+    else:  # suffix range: last N bytes
+        start, end = max(0, size - int(m.group(2))), size - 1
+    end = min(end, size - 1, start + MAX_RANGE - 1)
+    if start >= size or end < start:
+        return None
+    return Slice(start, end, size, True)
 
 
 def plaintext_size(storage_key: str) -> int:

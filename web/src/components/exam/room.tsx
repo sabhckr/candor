@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { FocusReminder, StrictWarning } from "@/components/exam/warnings";
 import { Button, cx, ErrorText } from "@/components/ui";
 import { api, apiBlob, ApiError, type ExamPaper, type ExamPortal } from "@/lib/api";
 import { SaveQueue, type SendResult } from "@/lib/exam/autosave";
@@ -10,10 +11,13 @@ import { enterFullscreen, installFocusMonitor, leaveFullscreen } from "@/lib/exa
 import { installCopyBlock } from "@/lib/exam/guard";
 import { AWAY_TEXT, awayReason, readPresence, secondsLeft, type AwayReason, type Needs } from "@/lib/exam/presence";
 import { LookAwayWatcher } from "@/lib/exam/look-away";
+import { ExamRecorder } from "@/lib/exam/recorder";
+import { TalkWatcher, WarningDesk, type WarningView } from "@/lib/exam/warnings";
 import { CandidateRoom, type RoomStatus } from "@/lib/exam/room-media";
 import { startScreenShare, type ScreenShare } from "@/lib/exam/screen";
 import { SnapshotTaker } from "@/lib/exam/snapshots";
 import { ExamSocket, type ExamPush } from "@/lib/exam/socket";
+import { AudioMeter } from "@/lib/live/audio";
 import { VisionTracker } from "@/lib/live/vision";
 
 interface Question {
@@ -40,9 +44,11 @@ export function monitoringSummary(p: ExamPortal): string[] {
   const g = p.safeguards;
   const out = ["answers and timing"];
   if (g.fullscreen) out.push("full screen and page exits");
-  if (g.group_room) out.push("camera, microphone and screen live to examiners (not recorded)");
+  const recorded = g.camera_evidence === "video";
+  if (g.group_room) out.push(`camera, microphone and screen live to examiners${recorded ? "" : " (not recorded)"}`);
   else if (g.screen_share) out.push("screen shared live (not recorded)");
-  if (g.look_away) out.push("long looks away from the screen");
+  if (recorded) out.push("camera and microphone recorded");
+  if (g.look_away) out.push("being out of view, long looks away and talking");
   if (g.exit_rule) out.push("10-second return rule");
   if (g.copy_block) out.push("copy and paste blocked");
   if (g.camera_evidence === "snapshots") {
@@ -120,6 +126,8 @@ export function ExamRoom({
   const countdown = useRef(new Countdown());
   const stopAll = useRef<() => void>(() => undefined);
   const ended = useRef(false);
+  const [warning, setWarning] = useState<WarningView>({ strict: null, focus: null });
+  const desk = useRef<WarningDesk | null>(null);
   const endLooks = useRef<() => void>(() => undefined);
   const touched = useRef(new Set<number>());
   const area = useRef<HTMLDivElement>(null);
@@ -285,6 +293,14 @@ export function ExamRoom({
     check.current();
   }
 
+  /** The strict warning's button: do what is missing, then carry on. */
+  async function answerWarning() {
+    desk.current?.acknowledge();
+    // Full screen first: the browser allows it only straight after the click.
+    if (needs.fullscreen && document.fullscreenElement === null) await enterFullscreen();
+    if (!devices.camera || !devices.microphone) await liveRoom.current?.openDevices();
+  }
+
   // Everything that runs for the length of the exam starts here and stops in `stopAll`.
   useEffect(() => {
     applyClock(initialPaper.clock as unknown as ServerClock);
@@ -392,8 +408,71 @@ export function ExamRoom({
     // on this computer the exam carries on, and the record says so.
     let tracker: VisionTracker | null = null;
     let trackerStopped = false;
-    const looks = new LookAwayWatcher((type, details) => reporter.report(type, details));
-    endLooks.current = () => looks.end(performance.now());
+    // Warnings are sent at once rather than with the next batch, so the examiner sees them.
+    const warnings = g.look_away
+      ? new WarningDesk((type, details) => {
+          reporter.report(type, details);
+          void reporter.flush();
+        }, setWarning)
+      : null;
+    desk.current = warnings;
+    const looks = new LookAwayWatcher((type, details) => {
+      reporter.report(type, details);
+      warnings?.look(type, performance.now());
+    });
+    const talk = new TalkWatcher((type, details) => {
+      reporter.report(type, details);
+      warnings?.talk(type === "talking_started", performance.now());
+    });
+    endLooks.current = () => {
+      const now = performance.now();
+      looks.end(now);
+      talk.end(now);
+      warnings?.end(now);
+    };
+    const warnTick = warnings
+      ? setInterval(() => {
+          // Under the 10-second return rule, leaving has its own countdown.
+          const cam = liveRoom.current?.cameraTrack?.mediaStreamTrack;
+          const now = readPresence({ ...media.current, camera: media.current.camera && !cam?.muted });
+          const known = devicesKnown.current ? needs : { ...needs, camera: false, microphone: false };
+          warnings.tick(rule ? null : awayReason(now, known), performance.now());
+        }, 500)
+      : null;
+
+    let meter: AudioMeter | null = null;
+    let meterOn: MediaStreamTrack | null = null;
+    const listen = (track: MediaStreamTrack | null) => {
+      if (!g.look_away || track === meterOn) return;
+      talk.end(performance.now());
+      meter?.stop();
+      meter = null;
+      meterOn = track;
+      if (!track) return;
+      const m = new AudioMeter(new MediaStream([track]), { now: () => performance.now(), onSample: (s) => talk.update(s, performance.now()) });
+      meter = m;
+      m.start().catch(() => m.stop()); // no sound measurement here: the exam carries on
+    };
+
+    // After a reload the browser holds sound measurement back until the first click.
+    const wake = () => meter?.resume();
+    window.addEventListener("pointerdown", wake);
+
+    // The camera recording, only when the agreement lists it. A camera that was unplugged and
+    // turned on again starts a new one.
+    let recorder: ExamRecorder | null = null;
+    let recorded = "";
+    const record = (tracks: MediaStreamTrack[]) => {
+      if (g.camera_evidence !== "video") return;
+      const key = tracks.map((t) => t.id).join();
+      if (key === recorded) return;
+      recorded = key;
+      void recorder?.stop();
+      recorder = null;
+      if (!tracks.some((t) => t.kind === "video")) return;
+      recorder = new ExamRecorder(tracks, csrf, () => reporter.report("recording_unavailable"));
+      void recorder.start();
+    };
     const watchLooks = (track: MediaStreamTrack | null) => {
       if (!g.look_away || trackerStopped) return;
       if (!track) return looks.end(performance.now());
@@ -419,6 +498,9 @@ export function ExamRoom({
           const cam = liveRoom.current?.cameraTrack;
           if (cam && selfView.current) cam.attach(selfView.current);
           watchLooks(d.camera && cam ? cam.mediaStreamTrack : null);
+          const mic = d.microphone ? (liveRoom.current?.microphoneTrack?.mediaStreamTrack ?? null) : null;
+          listen(mic);
+          record([d.camera && cam ? cam.mediaStreamTrack : null, mic].filter((t) => t !== null));
           schedule(0);
         },
         onEvent: (type) => reporter.report(type),
@@ -465,6 +547,10 @@ export function ExamRoom({
       window.removeEventListener("pagehide", onHide);
       trackerStopped = true;
       tracker?.stop();
+      if (warnTick) clearInterval(warnTick);
+      window.removeEventListener("pointerdown", wake);
+      meter?.stop();
+      void recorder?.stop(); // before the camera is switched off below; it sends what is left
       liveRoom.current?.stop();
       liveRoom.current = null;
       sock.stop();
@@ -573,6 +659,7 @@ export function ExamRoom({
             {paused && <span className="ml-2 text-sm font-normal">paused</span>}
           </span>
         </div>
+        {warning.focus && <FocusReminder reason={warning.focus} />}
         <p className="bg-ok-soft px-5 py-1.5 text-xs font-medium text-ok">
           <span aria-hidden="true">● </span>Monitoring active: {monitoringSummary(portal).join(" · ")}
         </p>
@@ -582,7 +669,7 @@ export function ExamRoom({
             <span className={cx("inline-block size-2 rounded-full", roomStatus === "live" ? "live-dot bg-danger" : "bg-white/50")} aria-hidden="true" />
             <span>
               {roomStatus === "live"
-                ? "Live in the exam room: examiners can see your camera and screen and hear your microphone. Nothing is recorded."
+                ? `Live in the exam room: examiners can see your camera and screen and hear your microphone. ${g.camera_evidence === "video" ? "Your camera and microphone are recorded." : "Nothing is recorded."}`
                 : roomStatus === "offline"
                   ? "Not connected to the exam room. Trying again…"
                   : roomStatus === "reconnecting"
@@ -694,6 +781,8 @@ export function ExamRoom({
       ) : (
         <p className="text-sm text-muted" aria-busy="true">Loading your questions…</p>
       )}
+
+      {warning.strict && !paused && <StrictWarning reason={warning.strict} onContinue={() => void answerWarning()} />}
 
       {rule && away && (
         <AwayOverlay

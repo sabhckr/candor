@@ -60,10 +60,22 @@ Requests made when pull request 5 was reviewed. Each is binding on the step it n
 - The agreement text changed (version `2026-12.7`), so every candidate agrees again on
   their next visit. Deploy when no exam is running.
 
+- **D8** The owner asked for a strict warning within five seconds when a candidate is out of
+  view or leaves, a gentle one when they look away or talk, an alert to the examiner each
+  time, and the absences marked on the recording. Decided: the looking-away switch now does
+  all of this, and "Video recording" (camera and microphone, encrypted, deleted after 30
+  days) works in exams. Warnings end nothing and score nothing.
+- **D9** The owner also asked for facial expressions to be monitored. Not built: reading
+  emotions from faces in recruitment is prohibited in the EU (AI Act, Article 5), and it does
+  not show cheating. What is recorded is what happened: in view or not, where the head and
+  eyes point, and whether there is talking.
+- The agreement text changed (version `2026-12.8`), so every candidate agrees again on
+  their next visit. Deploy when no exam is running; the release adds one database table.
+
 ## Still open (plan Step 6)
 
-1. How long answers, results, activity events, recordings and transcripts are kept (audit
-   records: answered, D3).
+1. How long answers, results, activity events, interview recordings and transcripts are kept
+   (audit records: answered, D3; exam recordings: D8).
 2. Does the clock stop while an exam is paused, and for how long (today up to 300 s).
 3. Do wrong answers lose marks? Is the score shown to the candidate?
 4. Snapshot interval: 60, 120 or 300 seconds.

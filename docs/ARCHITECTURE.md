@@ -263,6 +263,8 @@ and an allowed `Origin`.
 | `GET /api/candidate/live` | candidate | room open?, effective scopes, ICE servers |
 | `POST /api/candidate/live/recordings` · `PUT …/chunks/{seq}` · `POST …/finish` | candidate | recording upload (only with the recording category agreed) |
 | `GET /api/recordings/{id}/media` | staff | decrypted, seekable playback (Range); playback is audited |
+| `POST /api/candidate/exam/recordings` · `PUT …/chunks/{seq}` · `POST …/finish` | candidate | exam camera recording upload (only when the exam's agreement lists it) |
+| `GET /api/exam-recordings/{id}/media` | HR | the same playback for exam recordings, audited |
 | `WS /api/ws/live/{sid}?role=candidate\|staff` | both | see §6 |
 | `PUT /api/interviews/{id}/setup-checks` | HR | choose setup checks (not while the room is open) |
 | `POST /api/candidate/live/app-check/pair` · `POST /api/candidate/live/phone/link` | candidate | one-time pairing code (10 min) / phone link (30 min) |

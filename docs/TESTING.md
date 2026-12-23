@@ -132,6 +132,11 @@ Run it against a production build (`next build && next start`): in development R
 mounts the exam page twice, and the first unmount stops the screen share (as on `main`).
 Passed on 18 Dec 2026 (Chrome, macOS, LiveKit 1.14.1).
 
+`e2e/exam-warnings.spec.ts` needs the same stack and ffmpeg. The drawn face leaves the
+picture, the page leaves full screen and a tone plays: it checks the strict warnings come
+within five seconds, the examiner is alerted by name, and the report plays the recording
+with the absences in bold.
+
 `e2e/exam-look-away.spec.ts` needs the same stack. It shows the real face model a drawn face
 that looks at the screen and then down, and checks that nothing is noted at first, the look
 down is noted, the live board warns, the exam carries on and only the face model is

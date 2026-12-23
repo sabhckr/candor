@@ -38,7 +38,7 @@ from app.models import MonitoringNotice
 from app.schemas import NoticeOut
 from app.services.app_list import APP_LIST_VERSION, agreement_summary
 
-CURRENT_VERSION = "2026-12.7"
+CURRENT_VERSION = "2026-12.8"
 
 NOTICE_BODY: dict[str, Any] = {
     "format": "consolidated",
@@ -215,21 +215,28 @@ NOTICE_BODY: dict[str, Any] = {
             "sent live to the hiring team's examiners, as in a video call. Examiners can see "
             "every candidate at once and can open one candidate to see and hear them. Other "
             "candidates cannot see or hear you, and you cannot see or hear them or the "
-            "examiners. Nothing is recorded. Candor notes when you join and leave the room.",
+            "examiners. The live picture and sound are not recorded; if your camera is also "
+            "recorded, “Camera recording” is listed here. Candor notes when you join and "
+            "leave the room.",
             "purpose": "So examiners can supervise the exam live, as they could in an exam hall.",
         },
         {
             "key": "exam_look_away",
             "exam": True,
-            "title": "Looking away from the screen",
+            "title": "Warnings during the exam",
             "what": "While the exam runs, your browser estimates from your camera which way "
             "your head and eyes point. When you look down, up or to one side for several "
             "seconds, or your face is out of view, Candor notes the direction and how long "
-            "it lasted. This is worked out on your own computer; the measurements are not "
-            "sent or kept. The estimate is approximate and can be wrong, for example with "
-            "glasses, poor light, a second monitor or a disability. If looking at the screen "
-            "is difficult for you, ask for another arrangement before you agree.",
-            "purpose": "So an examiner knows when to look at the live picture. Looking away "
+            "it lasted. It also notes from your microphone when there is talking or similar "
+            "sound for several seconds, but not what is said. You see a reminder at the top "
+            "of the page when this happens, and a warning over the page when you are out of "
+            "view or leave the exam window. The examiner is told of every warning. This is "
+            "worked out on your own computer; the measurements are not sent or kept. Your "
+            "facial expressions and feelings are not judged. The estimate is approximate and "
+            "can be wrong, for example with glasses, poor light, a second monitor or a "
+            "disability. If looking at the screen is difficult for you, ask for another "
+            "arrangement before you agree.",
+            "purpose": "So you can put it right at once, and an examiner knows when to look. It "
             "has many ordinary reasons, does not end your exam or change your result, and is "
             "never treated as proof of anything.",
         },
@@ -289,8 +296,12 @@ NOTICE_BODY: dict[str, Any] = {
             "key": "exam_video",
             "exam": True,
             "title": "Camera recording",
-            "what": "An encrypted recording of your camera, without sound, for the exam.",
-            "purpose": "So a reviewer can replay the sitting alongside its timeline.",
+            "what": "Your camera and microphone are recorded while the exam runs, from Start "
+            "until it ends. The recording is encrypted, can be viewed only by the hiring "
+            "organisation's HR team, and is deleted after 30 days. Your screen is not "
+            "recorded.",
+            "purpose": "So a reviewer can replay the sitting next to its activity record, "
+            "with the times you were out of view or out of the exam marked.",
         },
     ],
     "exam_title": "Exam monitoring agreement",

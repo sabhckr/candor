@@ -17,6 +17,7 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
+    Request,
     Response,
     WebSocket,
     WebSocketDisconnect,
@@ -40,12 +41,13 @@ from app.models import (
     Candidate,
     EvidenceItem,
     Exam,
+    ExamRecording,
     ExamReview,
     ExamSession,
     Interview,
     SessionEvent,
 )
-from app.models.enums import ActorType
+from app.models.enums import ActorType, RecordingStatus
 from app.realtime.bus import bus
 from app.realtime.exam_bus import publish_exam
 from app.realtime.hub import in_db
@@ -67,7 +69,16 @@ from app.schemas.exams import (
     RoomTokenOut,
     SittingRowOut,
 )
-from app.services import audit, evidence, exam_board, exam_reports, exam_runtime, livekit
+from app.services import (
+    audit,
+    evidence,
+    exam_board,
+    exam_recordings,
+    exam_reports,
+    exam_runtime,
+    livekit,
+    recordings,
+)
 from app.services import exam_sessions as sessions
 from app.services.categories import check_wording
 from app.services.email import queue_email, refuse_if_just_sent
@@ -83,6 +94,11 @@ NOT_BUILT = (
     "the exam's settings before inviting candidates."
 )
 
+
+RECORDING_NEEDS_ROOM = (
+    "The camera recording uses the live exam room's camera. Switch on the live exam room in "
+    "the exam's settings before inviting candidates."
+)
 
 NO_ROOM_SERVER = (
     "This exam uses the live exam room, and no media server is set up for this Candor yet. "
@@ -188,10 +204,10 @@ def _check_built(exam: Exam) -> None:
     missing = []
     if sg.helper:
         missing.append("the desktop app-check helper")
-    if sg.camera_evidence == "video":
-        missing.append("video recording")
     if missing:
         raise HTTPException(status.HTTP_409_CONFLICT, NOT_BUILT.format(what=" and ".join(missing)))
+    if sg.camera_evidence == "video" and not sg.group_room:
+        raise HTTPException(status.HTTP_409_CONFLICT, RECORDING_NEEDS_ROOM)
     if sg.group_room and not livekit.configured():
         raise HTTPException(status.HTTP_409_CONFLICT, NO_ROOM_SERVER)
 
@@ -524,6 +540,47 @@ def view_evidence(
         data,
         media_type=item.mime_type,
         headers={"Cache-Control": "no-store", "Content-Disposition": "inline"},
+    )
+
+
+@router.get("/exam-recordings/{recording_id}/media")
+def recording_media(
+    recording_id: uuid.UUID,
+    request: Request,
+    ctx: StaffContext = HR,
+    db: Session = Depends(get_db),
+) -> Response:
+    """The exam recording, decrypted a range at a time. Each time it is opened is written to
+    the audit log before anything is returned."""
+    rec = db.get(ExamRecording, recording_id)
+    if rec is None or rec.org_id != ctx.user.org_id:
+        raise _not_found()
+    if rec.status != RecordingStatus.READY or rec.storage_key is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "recording is not ready")
+    try:
+        size = recordings.plaintext_size(rec.storage_key)
+    except OSError:
+        raise HTTPException(status.HTTP_410_GONE, "this recording is no longer available") from None
+    part = recordings.parse_range(request.headers.get("range"), size)
+    if part is None:
+        raise HTTPException(status.HTTP_416_RANGE_NOT_SATISFIABLE, "bad range")
+    if part.start == 0:
+        es = _sitting(db, ctx, rec.session_id)
+        _audit(db, ctx, es, "exam.recording_viewed", recording_id=str(rec.id))
+        db.commit()
+    data = recordings.read_range(exam_recordings.ref(rec), rec.storage_key, part.start, part.end)
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(len(data)),
+        "Cache-Control": "private, no-store",
+    }
+    if part.partial:
+        headers["Content-Range"] = f"bytes {part.start}-{part.start + len(data) - 1}/{size}"
+    return Response(
+        content=data,
+        status_code=206 if part.partial else 200,
+        media_type=rec.mime_type.split(";")[0],
+        headers=headers,
     )
 
 
