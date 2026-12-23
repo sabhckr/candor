@@ -443,6 +443,8 @@ def age_emails(db: Any) -> None:
     db.expire_all()
     for em in db.scalars(select(EmailMessage)):
         em.created_at = em.created_at - timedelta(minutes=2)
+        if em.sent_at is not None:
+            em.sent_at = em.sent_at - timedelta(minutes=2)
     db.commit()
 
 
@@ -562,6 +564,78 @@ def test_an_email_still_waiting_is_replaced_not_sent_as_well(app_client, hr, db)
     jobs.run_due()
     assert len(approval_emails()) == 2  # the first one, and only the newest of the two
     assert post_public(s.c, "approve", approval_token()).status_code == 200
+
+
+def test_an_email_that_had_to_wait_counts_from_when_it_was_sent(app_client, hr, db):
+    s = approval_exam(hr, app_client.app)
+    em = db.scalar(select(EmailMessage).where(EmailMessage.template == "exam_approval"))
+    em.created_at = em.created_at - timedelta(minutes=10)  # asked for long ago, sent just now
+    db.commit()
+    assert s.post("/api/candidate/exam/approval/send").status_code == 409
+
+
+@pytest.mark.skipif(not IS_PG, reason="row locks need PostgreSQL")
+def test_asking_again_while_the_email_is_going_out_sends_no_second_one(app_client, hr, monkeypatch):
+    exam = make_exam(hr, safeguards={"email_approval": True})
+    invite(hr, exam, [add_candidate(hr)])
+    s = Sitter(app_client.app, "sam@example.org")
+    s.portal()
+    assert s.consent().status_code == 201
+    monkeypatch.setattr(email, "RESEND_AFTER", timedelta(0))  # only the lock can refuse
+    codes: list[int] = []
+    provider = email.get_provider()
+
+    class Slow:
+        def send(self, msg: OutgoingEmail) -> None:
+            codes.append(s.post("/api/candidate/exam/approval/send").status_code)
+            provider.send(msg)
+
+    monkeypatch.setattr(email, "get_provider", Slow)
+    jobs.run_due()
+    assert codes == [409]
+    assert len(approval_emails()) == 1
+
+
+def test_a_failed_goodbye_after_the_email_was_accepted_does_not_send_it_again(
+    app_client, hr, db, monkeypatch
+):
+    accepted: list[str] = []
+
+    class Client:
+        def __init__(self, *_a: Any, **_k: Any) -> None: ...
+
+        def __enter__(self) -> Any:
+            return self
+
+        def __exit__(self, *_a: Any) -> None:
+            raise TimeoutError("no answer to QUIT")
+
+        def quit(self) -> None:
+            raise TimeoutError("no answer to QUIT")
+
+        def send_message(self, mime: Any) -> None:
+            accepted.append(mime["To"])
+
+        def __getattr__(self, _name: str) -> Any:
+            return lambda *a, **k: None
+
+    monkeypatch.setattr("smtplib.SMTP", Client)
+    monkeypatch.setenv("CANDOR_SMTP_HOST", "smtp.example.org")
+    get_settings.cache_clear()
+    monkeypatch.setattr(email, "get_provider", SmtpProvider)
+    try:
+        hr.post(f"/api/exams/{make_exam(hr)['id']}/assign", {"candidate_ids": [add_candidate(hr)]})
+        for _ in range(3):
+            for job in db.scalars(select(JobRecord)):
+                job.run_at = utcnow()
+            db.commit()
+            jobs.run_due()
+            db.expire_all()
+    finally:
+        monkeypatch.delenv("CANDOR_SMTP_HOST")
+        get_settings.cache_clear()
+    assert len(accepted) == 1
+    assert db.scalar(select(EmailMessage)).status == EmailStatus.SENT
 
 
 def test_smtp_does_not_look_up_this_computers_name(monkeypatch):
