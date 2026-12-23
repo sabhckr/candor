@@ -123,8 +123,8 @@ or a recorded manual check; anything else is marked.
 - ⬜ `pip-audit` / `npm audit` in CI; container image scanning
 - ⬜ Accessibility audit (WCAG 2.2 AA) with screen-reader passes on the candidate flow
 - ⬜ Load test of signalling and ingest; observability (OpenTelemetry traces, metrics)
-- ⬜ Verified production deployment (the docker-compose file has not been run yet; Docker
-  was not available on the development machine)
+- ⬜ Verified production deployment (Compose and a local Kubernetes cluster run;
+  the production overlay has not been used on a real cluster, see DEPLOYMENT.md)
 
 ## Phase 8: written exams and safeguards (built; not yet verified in a browser)
 

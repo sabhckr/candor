@@ -38,7 +38,11 @@ ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 ARG CANDOR_API_ORIGIN=http://api:8000
 ENV CANDOR_API_ORIGIN=$CANDOR_API_ORIGIN
 WORKDIR /app
-RUN useradd --create-home --uid 10001 candor
+# The package managers are not needed to run the site, and their own dependencies are where
+# most of the base image's known vulnerabilities are.
+RUN useradd --create-home --uid 10001 candor \
+    && rm -rf /usr/local/lib/node_modules /opt/yarn-* \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn*
 COPY --from=trimmed --chown=10001:10001 /app/.next ./.next
 COPY --from=trimmed /app/public ./public
 COPY --from=trimmed /app/package.json /app/next.config.ts ./
