@@ -132,6 +132,9 @@ Run it against a production build (`next build && next start`): in development R
 mounts the exam page twice, and the first unmount stops the screen share (as on `main`).
 Passed on 18 Dec 2026 (Chrome, macOS, LiveKit 1.14.1).
 
+Run the exam browser tests one at a time (`--workers=1`): they measure time and need the
+window in front.
+
 `e2e/exam-warnings.spec.ts` needs the same stack and ffmpeg. The drawn face leaves the
 picture, the page leaves full screen and a tone plays: it checks the strict warnings come
 within five seconds, the examiner is alerted by name, and the report plays the recording

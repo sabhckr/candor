@@ -178,6 +178,9 @@ the candidate, and HR can give a new sitting.
   strict one. The face model can fail to find a face that is there (dark rooms, face
   coverings, strong side light), so the strict warning needs one click to go on, comes once
   per absence, and never ends an exam. A photo of a face held to the camera counts as in view.
+- The five seconds hold on a normally working computer (measured: 4.3 to 4.8 s out of view,
+  3.8 s for leaving). On an overloaded one the face model slows down: 7.4 s was measured with
+  four test browsers running at once on an 8 GB Mac.
 - Talking is measured from loudness and voice-like sound, not from words: a television,
   people nearby or loud typing can set it off, and whispering can be missed.
 - Marked times on a recording are accurate to a few seconds. If the page was closed, the

@@ -150,8 +150,8 @@ test("a candidate takes a written exam and HR sees the marked report", async ({ 
   await expect(hr.getByText("Completed")).toBeVisible();
   await hr.getByRole("link", { name: `Exam Candidate ${stamp}` }).click();
   await expect(hr.getByRole("heading", { name: "Overall result" })).toBeVisible();
-  await expect(hr.getByText("33.33%")).toBeVisible();
-  await expect(hr.getByText(/Below pass mark/)).toBeVisible();
+  await expect(hr.getByRole("paragraph").filter({ hasText: "33.33%" })).toBeVisible();
+  await expect(hr.getByText(/Below pass mark/).first()).toBeVisible();
   await expect(hr.getByText("Decision: Waiting for HR")).toBeVisible();
   await expect(hr.getByText("Right-click menu blocked")).toBeVisible();
   const text = (await hr.locator("main").innerText()).toLowerCase();
