@@ -41,6 +41,14 @@ const MISSING: Record<string, string> = {
   microphone: "Your microphone could not be used. Check that it is connected and that this page may use it.",
 };
 
+// About 8 MB. On a slow connection it takes most of a minute, so it is fetched as soon as the
+// candidate opens the link and is ready when the exam starts. next.config.ts keeps it cached.
+const FACE_MODEL = [
+  "/mediapipe/vision_wasm_module_internal.js",
+  "/mediapipe/vision_wasm_module_internal.wasm",
+  "/models/face_landmarker.task",
+];
+
 export function ExamJourney({ portal: me, refreshMe }: { portal: Portal; refreshMe: () => Promise<unknown> }) {
   const [p, setP] = useState<ExamPortal | null>(null);
   const [error, setError] = useState("");
@@ -67,6 +75,12 @@ export function ExamJourney({ portal: me, refreshMe }: { portal: Portal; refresh
   }, []);
 
   const running = p?.state === "active" || p?.state === "interrupted";
+
+  const needsFaceModel = Boolean(p?.safeguards.look_away) && p?.state !== "completed";
+  useEffect(() => {
+    if (!needsFaceModel) return;
+    for (const f of FACE_MODEL) void fetch(f).then((r) => r.arrayBuffer()).catch(() => undefined);
+  }, [needsFaceModel]);
 
   // Keep waiting screens current (email approved on another device, an exception allowed).
   useEffect(() => {
@@ -361,12 +375,6 @@ function DeviceCheck({ p, onDone, onHelp }: { p: ExamPortal; onDone: (p: ExamPor
       display_capture: screenShareSupported(),
       secure_context: window.isSecureContext,
     };
-    // Fetched now, in the background, so it is ready when the exam starts.
-    if (p.safeguards.look_away) {
-      for (const f of ["/mediapipe/vision_wasm_module_internal.js", "/mediapipe/vision_wasm_module_internal.wasm", "/models/face_landmarker.task"]) {
-        void fetch(f).then((r) => r.arrayBuffer()).catch(() => undefined);
-      }
-    }
     const started = performance.now();
     let network: Record<string, string | number> = { status: navigator.onLine ? "ok" : "offline" };
     try {

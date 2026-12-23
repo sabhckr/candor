@@ -35,7 +35,14 @@ const nextConfig: NextConfig = {
     return [{ source: "/api/:path*", destination: `${apiOrigin}/api/:path*` }];
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    // Long enough to load a model once per exam; short enough that an update to it and to
+    // the matching code never disagree for long.
+    const keepAnHour = [{ key: "Cache-Control", value: "public, max-age=3600" }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      { source: "/models/:path*", headers: keepAnHour },
+      { source: "/mediapipe/:path*", headers: keepAnHour },
+    ];
   },
 };
 
