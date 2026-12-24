@@ -131,6 +131,7 @@ def question_out(q: Question) -> QuestionOut:
         correct_index=v.correct_index,
         guidance=v.guidance,
         max_words=v.max_words,
+        time_limit_seconds=v.time_limit_seconds,
         marks=v.marks,
         archived=q.archived_at is not None,
         created_at=q.created_at,
@@ -150,6 +151,7 @@ def _version(q: Question, number: int, body: QuestionIn, user: User) -> Question
         correct_index=body.correct_index,
         guidance=body.guidance,
         max_words=body.max_words,
+        time_limit_seconds=body.time_limit_seconds,
         marks=body.marks,
         created_by=user.id,
     )
@@ -185,6 +187,7 @@ def revise_question(db: Session, user: User, q: Question, body: QuestionIn) -> b
         and v.correct_index == body.correct_index
         and v.guidance == body.guidance
         and v.max_words == body.max_words
+        and v.time_limit_seconds == body.time_limit_seconds
         and v.marks == body.marks
     )
     if same:
@@ -212,6 +215,7 @@ CSV_COLUMNS = (
     "correct",
     "guidance",
     "max_words",
+    "time_limit_seconds",
 )
 # Always needed. A file without a `kind` column holds choice questions only, so it still
 # needs the option and correct columns and gets the same message as before.
@@ -304,6 +308,12 @@ def parse_questions_csv(db: Session, org_id: uuid.UUID, content: str) -> list[Im
                 max_words = int(cell["max_words"])
             except ValueError:
                 errors.append("max_words: must be a whole number")
+        seconds: int | None = None
+        if cell.get("time_limit_seconds"):
+            try:
+                seconds = int(cell["time_limit_seconds"])
+            except ValueError:
+                errors.append("time_limit_seconds: must be a whole number of seconds")
         marks = 1
         if cell.get("marks"):
             try:
@@ -323,6 +333,7 @@ def parse_questions_csv(db: Session, org_id: uuid.UUID, content: str) -> list[Im
                         "correct_index": None if correct is None else correct - 1,
                         "guidance": cell.get("guidance", "") if written else "",
                         "max_words": max_words,
+                        "time_limit_seconds": seconds,
                         "marks": marks,
                     }
                 )

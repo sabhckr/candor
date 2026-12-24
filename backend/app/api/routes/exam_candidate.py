@@ -406,6 +406,7 @@ def _paper(db: Session, es: ExamSession) -> PaperOut:
         questions=exam_runtime.paper_for_candidate(db, es),
         answers=exam_runtime.answers_for_candidate(db, es),
         written_answers=exam_runtime.written_answers_for_candidate(db, es),
+        question_time_left_ms=exam_runtime.question_time_left(db, es),
         clock=_jsonable(exam_runtime.clock(es)),
     )
 

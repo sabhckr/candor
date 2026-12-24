@@ -273,6 +273,8 @@ function QuestionForm({
   const [guidance, setGuidance] = useState(question?.guidance ?? "");
   const [limitOn, setLimitOn] = useState(question?.max_words != null);
   const [maxWords, setMaxWords] = useState(question?.max_words ?? 300);
+  const [timedOn, setTimedOn] = useState(question?.time_limit_seconds != null);
+  const [seconds, setSeconds] = useState(question?.time_limit_seconds ?? 60);
   const [marks, setMarks] = useState(question?.marks ?? 1);
   const written = kind === "written";
   const [busy, setBusy] = useState(false);
@@ -294,8 +296,19 @@ function QuestionForm({
           options: [],
           correct_index: null,
           max_words: limitOn ? maxWords : null,
+          time_limit_seconds: timedOn ? seconds : null,
         }
-      : { topic, kind, difficulty, stem, options, correct_index: correct, marks, guidance: "" };
+      : {
+          topic,
+          kind,
+          difficulty,
+          stem,
+          options,
+          correct_index: correct,
+          marks,
+          guidance: "",
+          time_limit_seconds: timedOn ? seconds : null,
+        };
     try {
       await api(question ? `/api/questions/${question.id}` : "/api/questions", {
         method: question ? "PUT" : "POST",
@@ -355,6 +368,25 @@ function QuestionForm({
           <input id="q-marks" className="field" type="number" min={1} max={100} required value={marks} onChange={(e) => setMarks(Number(e.target.value))} />
         </div>
       </div>
+      <div className="flex flex-wrap items-end gap-4">
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={timedOn} onChange={(e) => setTimedOn(e.target.checked)} className="accent-[var(--color-accent)]" />
+          Give this question its own time
+        </label>
+        {timedOn && (
+          <div>
+            <label className="label" htmlFor="q-seconds">Seconds to answer</label>
+            <input id="q-seconds" className="field w-32" type="number" min={10} max={3600} value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} />
+          </div>
+        )}
+      </div>
+      {timedOn && (
+        <p className="text-sm text-muted">
+          The clock starts when the candidate first opens this question and does not restart
+          if they come back to it. When it runs out the question closes and the exam moves
+          on. The exam&rsquo;s own time still applies on top.
+        </p>
+      )}
       <div>
         <label className="label" htmlFor="q-stem">Question</label>
         <textarea id="q-stem" className="field min-h-24" required maxLength={5000} value={stem} onChange={(e) => setStem(e.target.value)} />

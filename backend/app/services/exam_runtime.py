@@ -102,6 +102,7 @@ def paper_for_candidate(db: Session, es: ExamSession) -> list[dict[str, Any]]:
                 "stem": v.stem,
                 "options": [v.options[j] for j in q["options"]],
                 "max_words": v.max_words,
+                "time_limit_seconds": v.time_limit_seconds,
                 "marks": exam.marks_per_question or v.marks,
             }
         )
@@ -317,6 +318,60 @@ def add_time(db: Session, es: ExamSession, minutes: int) -> None:
 # ------------------------------------------------------------------ answers and events
 
 
+def question_opened_at(db: Session, es: ExamSession, position: int) -> datetime | None:
+    """When the candidate first opened this question, from the activity record, or None if
+    they never have. The first open starts the question's own clock; opening it again does
+    not, so going back to look at an answered question cannot be used to get more time."""
+    # Looking inside the details in SQL is not portable, so the opens for this sitting are
+    # read in order and the first one for this question wins. There is one per question the
+    # candidate looks at, so this stays small.
+    rows = db.execute(
+        select(SessionEvent.at, SessionEvent.details)
+        .where(SessionEvent.session_id == es.id, SessionEvent.type == "question_opened")
+        .order_by(SessionEvent.id)
+    )
+    for at, details in rows:
+        if (details or {}).get("position") == position:
+            return as_utc(at)
+    return None
+
+
+def question_deadline(db: Session, es: ExamSession, position: int) -> datetime | None:
+    """When this question's own time runs out, or None if it has no time of its own (or has
+    not been opened yet)."""
+    version = version_at(db, es, position)
+    if version.time_limit_seconds is None:
+        return None
+    opened = question_opened_at(db, es, position)
+    if opened is None:
+        return None
+    return opened + timedelta(seconds=version.time_limit_seconds)
+
+
+def question_time_left(db: Session, es: ExamSession) -> dict[int, int]:
+    """{position: milliseconds left} for every question with its own time that the
+    candidate has already opened. A question they have not opened is absent: its clock
+    starts when they first see it. Sent with the paper so a refresh, or a second tab,
+    cannot hand anyone a fresh allowance."""
+    now = utcnow()
+    out: dict[int, int] = {}
+    for position in range(len(es.served or [])):
+        due = question_deadline(db, es, position)
+        if due is not None:
+            out[position] = max(0, int((due - now).total_seconds() * 1000))
+    return out
+
+
+def question_time_up(db: Session, es: ExamSession, position: int) -> bool:
+    """Whether this question's own time has run out, with the same network slack the return
+    rule allows, so a save that left the candidate's computer in time is not lost."""
+    due = question_deadline(db, es, position)
+    if due is None:
+        return False
+    slack = get_settings().exam_exit_network_slack_seconds
+    return utcnow() >= due + timedelta(seconds=slack)
+
+
 def save_answer(
     db: Session,
     es: ExamSession,
@@ -342,6 +397,10 @@ def save_answer(
     served = es.served or []
     if not 0 <= position < len(served):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown question")
+    if question_time_up(db, es, position):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "the time for this question has run out"
+        )
     version = version_at(db, es, position)
     written = version.kind is QuestionKind.WRITTEN
     if written and shown_index is not None:

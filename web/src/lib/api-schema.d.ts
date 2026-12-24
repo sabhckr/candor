@@ -3409,6 +3409,10 @@ export interface components {
             written_answers?: {
                 [key: string]: string;
             };
+            /** Question Time Left Ms */
+            question_time_left_ms?: {
+                [key: string]: number;
+            };
             /** Clock */
             clock: {
                 [key: string]: unknown;
@@ -3577,6 +3581,8 @@ export interface components {
             guidance: string;
             /** Max Words */
             max_words?: number | null;
+            /** Time Limit Seconds */
+            time_limit_seconds?: number | null;
             /**
              * Marks
              * @default 1
@@ -3617,6 +3623,8 @@ export interface components {
             guidance: string;
             /** Max Words */
             max_words: number | null;
+            /** Time Limit Seconds */
+            time_limit_seconds: number | null;
             /** Marks */
             marks: number;
             /** Archived */

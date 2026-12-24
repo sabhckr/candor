@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+  type SyntheticEvent as ReactSyntheticEvent,
+} from "react";
 import { FocusReminder, StrictWarning } from "@/components/exam/warnings";
 import { Button, cx, ErrorText } from "@/components/ui";
 import { api, apiBlob, ApiError, type ExamPaper, type ExamPortal } from "@/lib/api";
@@ -28,6 +36,8 @@ interface Question {
   stem: string;
   options: string[];
   max_words: number | null;
+  /** This question's own time to answer, in seconds, or null for no limit of its own. */
+  time_limit_seconds: number | null;
   marks: number;
 }
 
@@ -58,6 +68,31 @@ export function monitoringSummary(p: ExamPortal): string[] {
     const every = (g.snapshot_interval_s ?? 120) / 60;
     out.push(`camera snapshot every ${every} ${every === 1 ? "minute" : "minutes"}`);
   }
+  return out;
+}
+
+/** Long enough for the candidate to see their own choice land, short enough not to feel
+ * like waiting. */
+const ADVANCE_MS = 450;
+
+/** Start the clock on one question, if it has a time of its own and has not started yet.
+ * Opening a question again never gives more time. */
+function startedOn(
+  due: Record<number, number>,
+  questions: readonly unknown[],
+  position: number,
+): Record<number, number> {
+  const limit = (questions[position] as Question | undefined)?.time_limit_seconds;
+  if (limit == null || due[position] !== undefined) return due;
+  return { ...due, [position]: Date.now() + limit * 1000 };
+}
+
+/** Turn the server's "milliseconds left on each open question" into times on this page's
+ * clock. The server is the one that decides; this only drives what is drawn. */
+function dueFrom(left: Record<string, number> | undefined): Record<number, number> {
+  const now = Date.now();
+  const out: Record<number, number> = {};
+  for (const [position, ms] of Object.entries(left ?? {})) out[Number(position)] = now + ms;
   return out;
 }
 
@@ -97,6 +132,8 @@ export function ExamRoom({
     () => Boolean(g.fullscreen) && typeof document !== "undefined" && document.fullscreenElement === null,
   );
   const [blockedNotice, setBlockedNotice] = useState(false);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const advance = useRef<ReturnType<typeof setTimeout> | null>(null);
   // How many examiners are watching the shared screen right now. Shown to the candidate
   // for as long as anyone is, and each watch is in the audit log.
   const [watchers, setWatchers] = useState(0);
@@ -116,6 +153,13 @@ export function ExamRoom({
   };
   const [away, setAway] = useState<{ reason: AwayReason; until: number; warningOnly: boolean } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  // When each opened question's own time runs out, on this page's clock. Seeded from the
+  // server, so a reload or a second tab cannot hand out a fresh allowance, and extended as
+  // the candidate reaches questions they have not opened before. The server decides
+  // whether an answer was in time; this only drives what is drawn.
+  const [questionDue, setQuestionDue] = useState<Record<number, number>>(() =>
+    startedOn(dueFrom(initialPaper.question_time_left_ms), initialPaper.questions, 0),
+  );
   const [roomStatus, setRoomStatus] = useState<RoomStatus>("connecting");
   const [devices, setDevices] = useState({ camera: true, microphone: true });
   const awayRef = useRef<{ reason: AwayReason; until: number; warningOnly: boolean } | null>(null);
@@ -207,11 +251,12 @@ export function ExamRoom({
         setQuestions(paper.questions as unknown as Question[]);
         setAnswers(paper.answers as Record<number, number | null>);
         setWritten((paper.written_answers ?? {}) as Record<number, string>);
+        setQuestionDue((was) => startedOn({ ...was, ...dueFrom(paper.question_time_left_ms) }, paper.questions, index));
       }
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) finish();
     }
-  }, [applyClock, finish]);
+  }, [applyClock, finish, index]);
 
   const shareStopped = useCallback(async () => {
     shareRef.current = null;
@@ -612,17 +657,28 @@ export function ExamRoom({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // The activity record: which question is open.
+  // The activity record: which question is open. The server reads the same event to start
+  // this question's own clock, so the two agree on when it began.
   useEffect(() => {
     if (!paused && questions.length > 0) reporter.report("question_opened", { position: index });
   }, [index, paused, questions.length, reporter]);
+
+  // A move that is already on its way is dropped if anything else changes the question
+  // first, so a hand-picked question is never overtaken.
+  useEffect(
+    () => () => {
+      if (advance.current) clearTimeout(advance.current);
+      if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    },
+    [index],
+  );
 
   // Moving to another question sends whatever was being typed, rather than holding it.
   useEffect(() => () => typing.flush(), [index, typing]);
   useEffect(() => () => typing.dispose(), [typing]);
 
   function write(text: string) {
-    if (paused) return;
+    if (paused || questionClosed) return;
     const at = index;
     if (!touched.current.has(at)) {
       touched.current.add(at);
@@ -632,8 +688,46 @@ export function ExamRoom({
     typing.push(() => queue.setText(at, text.trim() === "" ? null : text));
   }
 
+  // This question's own time, if it has one and its clock has started.
+  const dueAt = questionDue[index];
+  const questionLeftMs = dueAt === undefined ? null : Math.max(0, dueAt - nowMs);
+  const questionClosed = questionLeftMs === 0;
+
+  // Its time is up: the question is closed and the exam moves on by itself. The last
+  // question stays put, so the candidate can still read it and submit.
+  useEffect(() => {
+    if (!questionClosed || paused) return;
+    reporter.report("question_time_up", { position: index });
+    if (index < questions.length - 1) {
+      const id = setTimeout(() => {
+        setIndex((i) => (i === index ? i + 1 : i));
+        setQuestionDue((was) => startedOn(was, questions, index + 1));
+      }, ADVANCE_MS);
+      return () => clearTimeout(id);
+    }
+  }, [questionClosed, paused, index, questions, reporter]);
+
+  /** Go to a question. Reaching one for the first time starts its own clock, if it has
+   * one; coming back to it later never restarts it. */
+  function goTo(next: number) {
+    if (next < 0 || next >= questions.length) return;
+    setIndex(next);
+    setQuestionDue((was) => startedOn(was, questions, next));
+  }
+
+  /** A written answer is typed, never pasted, and never copied out: on the answer box this
+   * holds whether or not the exam blocks copying everywhere else. Nothing on the clipboard
+   * is read; the attempt is counted and the candidate is told why nothing happened. */
+  function blockClipboard(e: ReactSyntheticEvent, type: string) {
+    e.preventDefault();
+    reporter.count(type);
+    setBlockedNotice(true);
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setBlockedNotice(false), 4000);
+  }
+
   function choose(option: number) {
-    if (paused) return;
+    if (paused || questionClosed) return;
     if (!touched.current.has(index)) {
       touched.current.add(index);
       reporter.report("first_interaction", { position: index });
@@ -641,6 +735,13 @@ export function ExamRoom({
     const next = answers[index] === option ? null : option;
     setAnswers((a) => ({ ...a, [index]: next }));
     queue.set(index, next);
+    // Choosing an answer moves on to the next question; clearing one does not. The short
+    // pause is so the candidate sees their own choice land before the question changes,
+    // and they can still go back with Previous to change it.
+    if (next !== null && index < questions.length - 1) {
+      if (advance.current) clearTimeout(advance.current);
+      advance.current = setTimeout(() => goTo(index + 1), ADVANCE_MS);
+    }
   }
 
   async function shareAgain() {
@@ -779,9 +880,29 @@ export function ExamRoom({
           <section aria-labelledby="q-title" className="card relative overflow-hidden p-6">
             {g.watermark && portal.code && <Watermark text={`${portal.candidate_name} · ${portal.code}`} />}
             <div ref={area} className={cx("relative", g.copy_block && "select-none")}>
-              <p className="text-sm text-muted">
-                Question {index + 1} of {questions.length} · {q.topic} · {q.marks} {q.marks === 1 ? "mark" : "marks"}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <p className="text-sm text-muted">
+                  Question {index + 1} of {questions.length} · {q.topic} · {q.marks} {q.marks === 1 ? "mark" : "marks"}
+                </p>
+                {questionLeftMs !== null && (
+                  <p
+                    role="timer"
+                    aria-live={questionLeftMs <= 10_000 ? "assertive" : "off"}
+                    className={cx(
+                      "shrink-0 rounded-lg px-2.5 py-1 text-sm font-medium tabular-nums",
+                      questionClosed
+                        ? "bg-danger-soft text-danger"
+                        : questionLeftMs <= 10_000
+                          ? "bg-warn-soft text-warn"
+                          : "bg-sunken text-ink-2",
+                    )}
+                  >
+                    {questionClosed
+                      ? "Time up for this question"
+                      : `${formatRemaining(questionLeftMs)} left on this question`}
+                  </p>
+                )}
+              </div>
               <h2 id="q-title" className="mt-2 whitespace-pre-wrap text-lg font-medium">{q.stem}</h2>
               {q.kind === "written" ? (
                 <div className="mt-4">
@@ -790,10 +911,15 @@ export function ExamRoom({
                     id={`q-written-${index}`}
                     className="field min-h-56"
                     value={written[index] ?? ""}
-                    disabled={paused}
+                    disabled={paused || questionClosed}
                     onChange={(e) => write(e.target.value)}
                     onBlur={() => typing.flush()}
-                    placeholder="Write your answer here."
+                    onPaste={(e) => blockClipboard(e, "paste_blocked")}
+                    onCopy={(e) => blockClipboard(e, "copy_blocked")}
+                    onCut={(e) => blockClipboard(e, "cut_blocked")}
+                    onDrop={(e) => blockClipboard(e, "drop_blocked")}
+                    onContextMenu={(e) => blockClipboard(e, "context_menu_blocked")}
+                    placeholder="Write your answer here. Copying and pasting are switched off."
                   />
                   <p className="mt-2 flex flex-wrap gap-x-3 text-sm text-muted">
                     <span>
@@ -828,8 +954,8 @@ export function ExamRoom({
               )}
             </div>
             <div className="relative mt-5 flex flex-wrap items-center gap-2">
-              <Button variant="secondary" disabled={index === 0} onClick={() => setIndex(index - 1)}>Previous</Button>
-              <Button variant="secondary" disabled={index === questions.length - 1} onClick={() => setIndex(index + 1)}>Next</Button>
+              <Button variant="secondary" disabled={index === 0} onClick={() => goTo(index - 1)}>Previous</Button>
+              <Button variant="secondary" disabled={index === questions.length - 1} onClick={() => goTo(index + 1)}>Next</Button>
               <p role="status" className={cx("ml-auto text-sm", saveState === "waiting" ? "text-warn" : "text-ok")}>
                 {saveState === "saved" ? "✓ Saved" : saveState === "saving" ? "Saving…" : "Not saved yet. Your connection dropped; we keep trying."}
               </p>
@@ -848,7 +974,7 @@ export function ExamRoom({
                       type="button"
                       aria-current={current ? "true" : undefined}
                       aria-label={`Question ${x.position + 1}, ${answered ? "answered" : "not answered"}${current ? ", current" : ""}`}
-                      onClick={() => setIndex(x.position)}
+                      onClick={() => goTo(x.position)}
                       className={cx(
                         "tabular w-full rounded-md border py-1.5 text-xs",
                         current ? "border-accent bg-accent font-semibold text-white" : answered ? "border-ok-soft bg-ok-soft font-medium text-ok" : "border-line text-ink-2 hover:bg-sunken",
