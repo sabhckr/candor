@@ -47,7 +47,7 @@ from app.models import (
     TranscriptSegment,
 )
 from app.models.enums import ActorType, LiveSessionStatus, Provenance, SignalKind
-from app.realtime import describe, transcribe
+from app.realtime import describe, ice, transcribe
 from app.realtime.bus import Subscription, bus
 from app.realtime.rules import Draft, RulesEngine
 from app.schemas.live import (
@@ -679,6 +679,7 @@ class Connection:
             if warm is not None:
                 asyncio.get_running_loop().run_in_executor(transcribe.executor, warm)
 
+        ice_servers = await ice.ice_servers_for(live_id.hex)
         async with bus.subscribe(self.ident.interview_id) as sub:
             welcome: dict[str, Any] = {
                 "type": "welcome",
@@ -686,7 +687,7 @@ class Connection:
                 "peers": [p.public() for p in rt.peers.values()],
                 "clock_ms": clock,
                 "scopes": self.scopes,
-                "ice_servers": get_settings().ice_servers,
+                "ice_servers": ice_servers,
             }
             if self.peer.role == "staff":
                 t_status, t_detail = transcribe.get_transcriber().status()

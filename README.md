@@ -102,7 +102,8 @@ Details, including the PostgreSQL run and what each suite covers, are in
 * Webcam gaze, head pose and hand tracking are approximate. They vary with hardware,
   glasses, lighting and individual differences, and Candor never treats them as evidence of
   honesty, ability or anything else about the person.
-* Video is peer to peer: production needs a TURN server, and the API currently runs as a
+* Video is peer to peer: production needs a TURN server (Cloudflare TURN is supported with
+  short-lived credentials; see `backend/.env.example`), and the API currently runs as a
   single process (the live event bus is in memory).
 * Only the candidate's microphone is transcribed.
 * A normal website cannot see other tabs or applications, block extensions, or scan

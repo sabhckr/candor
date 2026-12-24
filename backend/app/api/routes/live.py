@@ -391,6 +391,7 @@ def candidate_live(
         session_id=live.id if live else None,
         open=live is not None,
         scopes=effective_scopes(db, iv),
+        # Static servers only: TURN credentials go out solely in the room socket's welcome.
         ice_servers=get_settings().ice_servers,
     )
 
