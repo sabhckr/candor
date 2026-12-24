@@ -47,7 +47,19 @@ def put(staff: Staff, url: str, json: Any) -> Any:
     return staff.c.put(url, json=json, headers={"x-csrf-token": staff.csrf, "origin": ORIGIN})
 
 
-def make_exam(hr: Staff, n: int = 4, **over: Any) -> dict[str, Any]:
+def written_question(n: int = 1, **over: Any) -> dict[str, Any]:
+    return {
+        "topic": "PHP",
+        "kind": "written",
+        "stem": f"Explain, in your own words, what a prepared statement does ({n}).",
+        "guidance": "Look for: the query and the data are sent apart.",
+        "marks": 5,
+        **over,
+    }
+
+
+def make_exam(hr: Staff, n: int = 4, written: int = 0, **over: Any) -> dict[str, Any]:
+    """`n` choice questions, then `written` written ones, in that order."""
     job = hr.post("/api/jobs", {"title": "Backend Developer"}).json()["id"]
     ids = []
     for i in range(n):
@@ -61,6 +73,10 @@ def make_exam(hr: Staff, n: int = 4, **over: Any) -> dict[str, Any]:
                 "marks": 2,
             },
         )
+        assert q.status_code == 201, q.text
+        ids.append(q.json()["id"])
+    for i in range(written):
+        q = hr.post("/api/questions", written_question(i))
         assert q.status_code == 201, q.text
         ids.append(q.json()["id"])
     safeguards = {
@@ -177,6 +193,12 @@ class Sitter:
         return self.post(
             "/api/candidate/exam/answers",
             {"position": position, "option": option, "event_id": event_id or uuid.uuid4().hex},
+        )
+
+    def write(self, position: int, text: str | None, event_id: str | None = None) -> Any:
+        return self.post(
+            "/api/candidate/exam/answers",
+            {"position": position, "text": text, "event_id": event_id or uuid.uuid4().hex},
         )
 
     def event(self, type_: str, event_id: str | None = None, **details: int) -> Any:
