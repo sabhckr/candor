@@ -44,9 +44,21 @@ test("a small head tilt counts only while the lids hide the eyes", () => {
   assert.deepEqual(types(run([{ pitch: -18, gaze: [0, -12] }, 30])), []);
 });
 
-test("short glances and normal reading are not noted", () => {
-  const r = run([{ pitch: -30, gaze: [0, -35] }, 3], [{}, 5], [{ yaw: 35, gaze: [40, -8] }, 5], [{}, 3], [{ gaze: [12, -15] }, 60]);
-  assert.deepEqual(r.out, []);
+test("reading the question is not noted, but a look off the screen is, quickly", () => {
+  // Reading across and down the question: within where this candidate normally looks.
+  assert.deepEqual(types(run([{ gaze: [12, -15] }, 60])), []);
+  // A flicker of a glance, shorter than the hold, is still let go.
+  assert.deepEqual(types(run([{ pitch: -30, gaze: [0, -35] }, 1], [{}, 5])), []);
+  // A few seconds down at a phone, or round to one side, is warned about. The old limits
+  // let both of these go; the exam is strict about the eyes now.
+  assert.deepEqual(types(run([{ pitch: -30, gaze: [0, -35] }, 3], [{}, 5])), ["looked_away", "looked_back"]);
+  assert.deepEqual(types(run([{ yaw: 35, gaze: [40, -8] }, 3], [{}, 5])), ["looked_away", "looked_back"]);
+});
+
+test("a look to a corner of the screen is warned about", () => {
+  // Far enough off centre to be past the edge of a laptop screen, eyes only.
+  assert.deepEqual(types(run([{ gaze: [18, -8] }, 3], [{}, 5])), ["looked_away", "looked_back"]);
+  assert.deepEqual(types(run([{ gaze: [-18, -8] }, 3], [{}, 5])), ["looked_away", "looked_back"]);
 });
 
 test("a brief flicker back does not split one look into two", () => {

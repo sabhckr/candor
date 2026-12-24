@@ -156,6 +156,8 @@ EVENT_LABELS: dict[str, str] = {
     "screen_share_resumed": "Screen sharing resumed; exam paused{dur}",
     "screen_share_refused": "Shared a window or tab; asked to share the entire screen",
     "question_time_up": "Time ran out on question {q}",
+    "others_seen": "Someone or something else came into view of the camera; the exam was covered",
+    "others_gone": "The camera saw only the candidate again{dur}",
     "copy_blocked": "Copy blocked{times}",
     "cut_blocked": "Cut blocked{times}",
     "paste_blocked": "Paste blocked{times}",

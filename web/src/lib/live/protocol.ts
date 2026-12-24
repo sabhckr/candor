@@ -22,6 +22,9 @@ export interface VisualSample {
   trackers: { face: TrackerState; hands: TrackerState; pose: TrackerState; reason?: string | null };
   face_visible: number;
   faces: number;
+  /** Things in the picture besides the candidate that do not belong in front of someone
+   * sitting an exam (a phone, a book). A count, never what it thought it saw. */
+  objects: number;
   face_quality: number;
   head: { yaw: number; pitch: number; roll: number } | null;
   gaze: {

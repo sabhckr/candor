@@ -15,3 +15,6 @@ fetch() {
 fetch face_landmarker.task "$base/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
 fetch hand_landmarker.task "$base/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
 fetch pose_landmarker_lite.task "$base/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"
+# Objects in the picture besides the candidate (a phone, a book). Lite, because it runs on
+# the candidate's own computer alongside the face, hand and pose models.
+fetch efficientdet_lite0.tflite "$base/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite"

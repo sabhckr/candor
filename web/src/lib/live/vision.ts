@@ -58,6 +58,9 @@ export class VisionTracker {
     private cb: VisionCallbacks,
     /** Load the face model only (exams): less to download and less work. */
     private faceOnly = false,
+    /** Also watch for other people and for objects that do not belong in front of someone
+     * sitting an exam. Defaults to following `faceOnly`. */
+    private watchOthers = !faceOnly,
   ) {}
 
   async start(): Promise<void> {
@@ -74,7 +77,12 @@ export class VisionTracker {
         } else this.handle(m);
       };
     });
-    this.send({ type: "init", wasmBase: new URL("/mediapipe", location.origin).toString(), faceOnly: this.faceOnly });
+    this.send({
+      type: "init",
+      wasmBase: new URL("/mediapipe", location.origin).toString(),
+      faceOnly: this.faceOnly,
+      watchOthers: this.watchOthers,
+    });
     await ready;
     if (!this.running) return;
     this.attach(this.track);

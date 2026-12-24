@@ -9,7 +9,7 @@ import {
   type RefObject,
   type SyntheticEvent as ReactSyntheticEvent,
 } from "react";
-import { FocusReminder, StrictWarning } from "@/components/exam/warnings";
+import { FocusReminder, OthersWarning, StrictWarning } from "@/components/exam/warnings";
 import { Button, cx, ErrorText } from "@/components/ui";
 import { api, apiBlob, ApiError, type ExamPaper, type ExamPortal } from "@/lib/api";
 import { SaveQueue, Typing, countWords, type SendResult } from "@/lib/exam/autosave";
@@ -19,6 +19,7 @@ import { enterFullscreen, installFocusMonitor, leaveFullscreen } from "@/lib/exa
 import { installCopyBlock } from "@/lib/exam/guard";
 import { AWAY_TEXT, awayReason, readPresence, secondsLeft, type AwayReason, type Needs } from "@/lib/exam/presence";
 import { LookAwayWatcher } from "@/lib/exam/look-away";
+import { OthersWatcher, type OthersView } from "@/lib/exam/others";
 import { ExamRecorder } from "@/lib/exam/recorder";
 import { TalkWatcher, WarningDesk, type WarningView } from "@/lib/exam/warnings";
 import { CandidateRoom, type RoomStatus } from "@/lib/exam/room-media";
@@ -132,6 +133,9 @@ export function ExamRoom({
     () => Boolean(g.fullscreen) && typeof document !== "undefined" && document.fullscreenElement === null,
   );
   const [blockedNotice, setBlockedNotice] = useState(false);
+  // Someone else, or something that does not belong, in the camera picture. While this is
+  // set the questions are covered.
+  const [others, setOthers] = useState<OthersView>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const advance = useRef<ReturnType<typeof setTimeout> | null>(null);
   // How many examiners are watching the shared screen right now. Shown to the candidate
@@ -506,6 +510,12 @@ export function ExamRoom({
       reporter.report(type, details);
       warnings?.look(type, performance.now());
     });
+    // Reported at once, not with the next batch: the examiner should see it while it is
+    // still happening, and the candidate's screen is covered meanwhile.
+    const others = new OthersWatcher((type, details) => {
+      reporter.report(type, details);
+      void reporter.flush();
+    }, setOthers);
     const talk = new TalkWatcher((type, details) => {
       reporter.report(type, details);
       warnings?.talk(type === "talking_started", performance.now());
@@ -513,6 +523,7 @@ export function ExamRoom({
     endLooks.current = () => {
       const now = performance.now();
       looks.end(now);
+      others.end();
       talk.end(now);
       warnings?.end(now);
     };
@@ -563,7 +574,20 @@ export function ExamRoom({
       if (!g.look_away || trackerStopped) return;
       if (!track) return looks.end(performance.now());
       if (tracker) return tracker.setTrack(track);
-      const t = new VisionTracker(track, { onSample: (s) => looks.update(s, performance.now()), onTracking: () => undefined }, true);
+      const t = new VisionTracker(
+        track,
+        {
+          onSample: (s) => {
+            looks.update(s, performance.now());
+            others.update(s, performance.now());
+          },
+          onTracking: () => undefined,
+        },
+        true,
+        // Face only for hands and pose, but the exam does want to know whether someone
+        // else, or something that does not belong, is in the picture.
+        true,
+      );
       tracker = t;
       t.start().catch(() => {
         t.stop();
@@ -995,6 +1019,8 @@ export function ExamRoom({
       )}
 
       {warning.strict && !paused && <StrictWarning reason={warning.strict} onContinue={() => void answerWarning()} />}
+
+      {others && !paused && <OthersWarning people={others.people} objects={others.objects} />}
 
       {away?.warningOnly && !paused && (
         <StrictWarning reason="fullscreen" busy={busy} error={error} onContinue={() => void confirmAbsenceWarning()} />

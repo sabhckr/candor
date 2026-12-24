@@ -28,6 +28,7 @@
 
 import type {
   FaceLandmarker,
+  ObjectDetector,
   HandLandmarker,
   NormalizedLandmark,
   PoseLandmarker,
@@ -81,7 +82,18 @@ const MODELS = {
   face: "/models/face_landmarker.task",
   hands: "/models/hand_landmarker.task",
   pose: "/models/pose_landmarker_lite.task",
+  objects: "/models/efficientdet_lite0.tflite",
 };
+
+// ---------------------------------------------------------- objects besides the candidate
+//
+// Only these count. The detector knows eighty everyday things, and most of them belong on a
+// desk: a cup, a chair, a plant, the keyboard and the monitor of the computer the exam is
+// being sat on. Flagging those would blur the exam every few seconds for no reason, so the
+// list is the few that do not belong in front of someone sitting an exam. Add to it here.
+const WATCHED_OBJECTS = new Set(["cell phone", "book", "remote", "tablet"]);
+/** How sure the detector has to be. Lower catches more and is wrong more often. */
+const OBJECT_SCORE = 0.45;
 const LOW_LIGHT = 35; // mean luma (0-255) below which face tracking is reported unavailable
 const CALIBRATION_MAX_ERROR = 0.2; // share of screen width; worse fits are not used
 const EYE_LIGHT_EVERY_MS = 200;
@@ -162,6 +174,7 @@ export interface EngineCallbacks {
 export class VisionEngine {
   private face: FaceLandmarker | null = null;
   private people: FaceLandmarker | null = null;
+  private objects: ObjectDetector | null = null;
   private hands: HandLandmarker | null = null;
   private pose: PoseLandmarker | null = null;
   private state: Record<ModelKey, TrackerState> = { face: "off", hands: "off", pose: "off" };
@@ -175,6 +188,8 @@ export class VisionEngine {
   private luma: number | null = null;
   private lumaAt = -Infinity;
   private peopleAt = -Infinity;
+  private objectsAt = -Infinity;
+  private objectsSeen = 0;
   private lightAt = -Infinity;
   private frameInterval = 33;
   private lastCapture = -1;
@@ -243,7 +258,16 @@ export class VisionEngine {
   constructor(private cb: EngineCallbacks) {}
 
   /** Load the models one after another (parallel GPU set-up can exhaust WebGL contexts). */
-  async load(vision: Vision, wasmBase: string, moduleWorker: boolean, faceOnly = false) {
+  async load(
+    vision: Vision,
+    wasmBase: string,
+    moduleWorker: boolean,
+    faceOnly = false,
+    /** Also watch for other people and for objects that do not belong in front of someone
+     * sitting an exam. Separate from `faceOnly`, which is about hands and pose: an exam
+     * wants neither of those but does want to know who and what else is there. */
+    watchOthers = !faceOnly,
+  ) {
     // Classic workers load MediaPipe's WASM glue with importScripts; module workers need
     // its ES-module build.
     const fileset = await vision.FilesetResolver.forVisionTasks(wasmBase, moduleWorker);
@@ -286,12 +310,22 @@ export class VisionEngine {
       );
     }
     if (this.face) {
-      if (!faceOnly) this.people = await load("people", (d) =>
+      if (watchOthers) this.people = await load("people", (d) =>
         vision.FaceLandmarker.createFromOptions(fileset, {
           baseOptions: base(MODELS.face, d), runningMode: "IMAGE", numFaces: 3,
           outputFaceBlendshapes: false, outputFacialTransformationMatrixes: false,
         }),
       );
+      if (watchOthers) {
+        this.objects = await load("people", (d) =>
+          vision.ObjectDetector.createFromOptions(fileset, {
+            baseOptions: base(MODELS.objects, d),
+            runningMode: "IMAGE",
+            scoreThreshold: OBJECT_SCORE,
+            maxResults: 8,
+          }),
+        );
+      }
       this.cb.onTracking({ tracker: "eyes", state: "started" });
     }
     this.sched.enable("face", this.face !== null);
@@ -340,6 +374,21 @@ export class VisionEngine {
         this.maxFaces = Math.max(this.maxFaces, this.people.detect(img).faceLandmarks.length);
       } catch {
         // counting other people is best-effort; the main face pipeline is unaffected
+      }
+    }
+    if (this.objects && captureMs - this.objectsAt >= PEOPLE_EVERY_MS) {
+      this.objectsAt = captureMs;
+      try {
+        const found = this.objects.detect(img).detections;
+        // What is in the picture right now, not a running total: the warning has to clear
+        // as soon as the thing is put away.
+        this.objectsSeen = found.filter((d) =>
+          d.categories.some(
+            (c) => c.score >= OBJECT_SCORE && WATCHED_OBJECTS.has(c.categoryName.toLowerCase()),
+          ),
+        ).length;
+      } catch {
+        // looking for objects is best-effort too; the main face pipeline is unaffected
       }
     }
 
@@ -884,6 +933,7 @@ export class VisionEngine {
       },
       face_visible: this.faceFrames ? round(this.faceSeen / this.faceFrames) : 0,
       faces: Math.min(6, this.maxFaces),
+      objects: Math.min(8, this.objectsSeen),
       face_quality: this.faceSeen ? round(this.qualitySum / this.faceSeen) : 0,
       head,
       gaze,
@@ -923,8 +973,11 @@ export class VisionEngine {
   close() {
     this.face?.close();
     this.people?.close();
+    this.objects?.close();
     this.hands?.close();
     this.pose?.close();
+    this.objects?.close();
+    this.objects = null;
     this.face = this.people = this.hands = this.pose = null;
   }
 }

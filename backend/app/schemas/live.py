@@ -164,6 +164,10 @@ class VisualSample(Strict):
     trackers: TrackerStatus
     face_visible: Unit
     faces: int = Field(ge=0, le=6)
+    # Things in the picture besides the candidate that do not belong in front of someone
+    # sitting an exam (a phone, a book). A count only: never what the browser thought it
+    # saw. Defaults to none, so a page from before this existed still validates.
+    objects: int = Field(default=0, ge=0, le=8)
     face_quality: Unit
     head: HeadPose | None = None
     gaze: Gaze | None = None

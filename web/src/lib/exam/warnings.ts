@@ -12,9 +12,16 @@ import type { AudioSample } from "../live/protocol.ts";
 import type { AwayReason } from "./presence.ts";
 
 /** Sent as a number: event details are numbers only (backend exam_labels.WARNING_WORDS). */
-export const WARNING = { not_visible: 1, left: 2, camera: 3, looking: 4, talking: 5 } as const;
+export const WARNING = {
+  not_visible: 1,
+  left: 2,
+  camera: 3,
+  looking: 4,
+  talking: 5,
+  looking_away: 4,
+} as const;
 /** What the watcher below can raise, and report as a number. */
-export type WatchedStrictReason = "not_visible" | "left" | "camera";
+export type WatchedStrictReason = "not_visible" | "left" | "camera" | "looking_away";
 /** Everything the strict warning can show. "fullscreen" is raised by the server, not here:
  * leaving full screen holds the exam until the candidate confirms the warning, and the
  * server records it, so the page never reports it as a number. */
@@ -27,6 +34,9 @@ export type WarningView = { strict: StrictReason | null; focus: FocusReason | nu
 export const LEFT_MS = 3000;
 /** The reminder stays at least this long, so it can be read. */
 const FOCUS_MIN_MS = 6000;
+/** Looks away before it stops being a reminder at the top and becomes a strict warning the
+ * candidate has to stop and confirm. Raise it to be more forgiving. */
+export const LOOKS_BEFORE_STRICT = 3;
 
 type Report = (type: "warning_strict" | "warning_focus" | "warning_over", details: Record<string, number>) => void;
 
@@ -35,6 +45,7 @@ export class WarningDesk {
   private away: { reason: WatchedStrictReason; since: number; reported: boolean } | null = null;
   private focusOn = new Set<FocusReason>();
   private focusSince = 0;
+  private looks = 0;
   private report: Report;
   private show: (v: WarningView) => void;
 
@@ -46,8 +57,13 @@ export class WarningDesk {
   /** The looking-away watcher's reports. */
   look(type: string, atMs: number): void {
     if (type === "face_not_seen") this.strict("not_visible");
-    else if (type === "looked_away") this.focus("looking", true, atMs);
-    else if (type === "looked_back") this.focus("looking", false, atMs);
+    else if (type === "looked_away") {
+      this.looks += 1;
+      // Every look away is warned about. Once they keep happening it stops being a line at
+      // the top and becomes a warning that holds the exam until the candidate confirms it.
+      if (this.looks >= LOOKS_BEFORE_STRICT) this.strict("looking_away");
+      else this.focus("looking", true, atMs);
+    } else if (type === "looked_back") this.focus("looking", false, atMs);
   }
 
   talk(on: boolean, atMs: number): void {
