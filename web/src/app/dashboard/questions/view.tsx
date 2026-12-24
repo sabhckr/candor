@@ -19,10 +19,19 @@ export function QuestionBankPage() {
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<Question | "new" | null>(null);
   const [importing, setImporting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [done, setDone] = useState("");
 
   const load = useCallback(() => {
     api<Question[]>(`/api/questions?include_archived=${showArchived}`)
-      .then(setQuestions)
+      .then((qs) => {
+        setQuestions(qs);
+        // Never keep a tick on a question that is no longer listed: what is deleted is
+        // only ever what is on screen and ticked.
+        setSelected((was) => new Set([...was].filter((id) => qs.some((q) => q.id === id))));
+      })
       .catch((e: Error) => setError(e.message));
   }, [showArchived]);
   useEffect(load, [load]);
@@ -32,6 +41,45 @@ export function QuestionBankPage() {
 
   if (!canManageHiring(session)) {
     return <p className="text-sm text-muted">The question bank is available to HR and admins.</p>;
+  }
+
+  const chosen = shown.filter((q) => selected.has(q.id));
+  const allShown = shown.length > 0 && chosen.length === shown.length;
+
+  function toggle(id: string) {
+    setDone("");
+    setSelected((was) => {
+      const next = new Set(was);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setDone("");
+    setSelected(allShown ? new Set() : new Set(shown.map((q) => q.id)));
+  }
+
+  async function deleteSelected() {
+    setError("");
+    setDeleting(true);
+    try {
+      // `chosen`, not `selected`: a tick on a question the topic filter is hiding is not
+      // on screen and is not in the count the dialog just showed, so it is not deleted.
+      const r = await api<DeleteResult>("/api/questions/delete", {
+        method: "POST",
+        body: { ids: chosen.map((q) => q.id) },
+      });
+      setConfirming(false);
+      const went = new Set(chosen.map((q) => q.id));
+      setSelected((was) => new Set([...was].filter((id) => !went.has(id))));
+      setDone(summarise(r));
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not delete");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function setArchived(q: Question, archived: boolean) {
@@ -51,8 +99,9 @@ export function QuestionBankPage() {
           <p className="eyebrow">Written exams</p>
           <h1 className="mt-1 font-display text-4xl">Question bank</h1>
           <p className="mt-2 max-w-xl text-sm text-ink-2">
-            Multiple-choice questions grouped by topic, reused across exams. Editing a question
-            adds a new version; exams keep the version they were built with until you update them.
+            Questions grouped by topic, reused across exams: multiple choice, marked by the
+            server, and written answers, marked by a person. Editing a question adds a new
+            version; exams keep the version they were built with until you update them.
           </p>
         </div>
         {!editing && !importing && (
@@ -89,7 +138,27 @@ export function QuestionBankPage() {
           Show archived
         </label>
         {questions && <span className="text-muted">{shown.length} {shown.length === 1 ? "question" : "questions"}</span>}
+        {shown.length > 0 && (
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={allShown}
+              ref={(el) => {
+                if (el) el.indeterminate = chosen.length > 0 && !allShown;
+              }}
+              onChange={toggleAll}
+              className="accent-[var(--color-accent)]"
+            />
+            Select all
+          </label>
+        )}
+        {chosen.length > 0 && (
+          <Button variant="danger" className="px-3 py-1" onClick={() => setConfirming(true)}>
+            Delete {chosen.length} selected
+          </Button>
+        )}
       </div>
+      {done && <p role="status" className="rounded-xl border border-line bg-ok-soft px-4 py-3 text-sm">{done}</p>}
       {questions === null ? (
         <p className="text-sm text-muted">Loading…</p>
       ) : shown.length === 0 ? (
@@ -97,11 +166,23 @@ export function QuestionBankPage() {
       ) : (
         <ul className="space-y-3">
           {shown.map((q) => (
-            <li key={q.id} className="card p-5">
+            <li key={q.id} className={`card p-5 ${selected.has(q.id) ? "ring-2 ring-accent" : ""}`}>
               <div className="flex flex-wrap items-center gap-2 text-xs">
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={selected.has(q.id)}
+                    onChange={() => toggle(q.id)}
+                    className="accent-[var(--color-accent)]"
+                    aria-label={`Select: ${q.stem}`}
+                  />
+                  <span className="sr-only">Select this question</span>
+                </label>
                 <Badge tone="accent">{q.topic}</Badge>
                 <Badge>{q.difficulty}</Badge>
                 <span className="text-muted">{q.marks} {q.marks === 1 ? "mark" : "marks"} · version {q.version}</span>
+                {q.kind === "written" && <Badge>Written</Badge>}
+                {q.time_limit_seconds != null && <Badge>{q.time_limit_seconds}s to answer</Badge>}
                 {q.archived && <Badge tone="warn">Archived</Badge>}
                 <span className="ml-auto flex gap-1">
                   {!q.archived && <Button variant="ghost" className="px-2 py-1" onClick={() => setEditing(q)}>Edit</Button>}
@@ -123,6 +204,57 @@ export function QuestionBankPage() {
           ))}
         </ul>
       )}
+      {confirming && (
+        <ConfirmDelete
+          count={chosen.length}
+          busy={deleting}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => void deleteSelected()}
+        />
+      )}
+    </div>
+  );
+}
+
+type DeleteResult = { deleted: number; archived: number };
+
+function summarise({ deleted, archived }: DeleteResult): string {
+  const parts: string[] = [];
+  if (deleted) parts.push(`${deleted} ${deleted === 1 ? "question was" : "questions were"} deleted`);
+  if (archived) {
+    parts.push(
+      `${archived} ${archived === 1 ? "was" : "were"} archived instead, because a past exam or sitting used ${archived === 1 ? "it" : "them"}`,
+    );
+  }
+  return parts.length ? `${parts.join(", and ")}.` : "Nothing to delete.";
+}
+
+/** Deleting cannot be undone, so it is said plainly once before it happens. */
+function ConfirmDelete({
+  count,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  count: number;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div role="alertdialog" aria-modal="true" aria-labelledby="del-title" className="fade-in fixed inset-0 z-40 grid place-items-center bg-ink/70 p-5 backdrop-blur-sm">
+      <div className="pop-in card w-full max-w-md space-y-4 p-7">
+        <h2 id="del-title" className="font-display text-2xl">Delete {count} {count === 1 ? "question" : "questions"}?</h2>
+        <p className="text-sm text-ink-2">
+          A question no candidate has sat is deleted for good and cannot be brought back.
+          One that an exam uses, or that a candidate was served, is archived instead, so
+          past exams and reports keep the question they asked.
+        </p>
+        <div className="flex flex-wrap justify-end gap-3">
+          <Button variant="secondary" onClick={onCancel}>Cancel</Button>
+          <Button variant="danger" busy={busy} autoFocus onClick={onConfirm}>Delete</Button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -147,6 +279,8 @@ function QuestionForm({
   const [guidance, setGuidance] = useState(question?.guidance ?? "");
   const [limitOn, setLimitOn] = useState(question?.max_words != null);
   const [maxWords, setMaxWords] = useState(question?.max_words ?? 300);
+  const [timedOn, setTimedOn] = useState(question?.time_limit_seconds != null);
+  const [seconds, setSeconds] = useState(question?.time_limit_seconds ?? 60);
   const [marks, setMarks] = useState(question?.marks ?? 1);
   const written = kind === "written";
   const [busy, setBusy] = useState(false);
@@ -168,8 +302,19 @@ function QuestionForm({
           options: [],
           correct_index: null,
           max_words: limitOn ? maxWords : null,
+          time_limit_seconds: timedOn ? seconds : null,
         }
-      : { topic, kind, difficulty, stem, options, correct_index: correct, marks, guidance: "" };
+      : {
+          topic,
+          kind,
+          difficulty,
+          stem,
+          options,
+          correct_index: correct,
+          marks,
+          guidance: "",
+          time_limit_seconds: timedOn ? seconds : null,
+        };
     try {
       await api(question ? `/api/questions/${question.id}` : "/api/questions", {
         method: question ? "PUT" : "POST",
@@ -229,6 +374,25 @@ function QuestionForm({
           <input id="q-marks" className="field" type="number" min={1} max={100} required value={marks} onChange={(e) => setMarks(Number(e.target.value))} />
         </div>
       </div>
+      <div className="flex flex-wrap items-end gap-4">
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={timedOn} onChange={(e) => setTimedOn(e.target.checked)} className="accent-[var(--color-accent)]" />
+          Give this question its own time
+        </label>
+        {timedOn && (
+          <div>
+            <label className="label" htmlFor="q-seconds">Seconds to answer</label>
+            <input id="q-seconds" className="field w-32" type="number" min={10} max={3600} value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} />
+          </div>
+        )}
+      </div>
+      {timedOn && (
+        <p className="text-sm text-muted">
+          The clock starts when the candidate first opens this question and does not restart
+          if they come back to it. When it runs out the question closes and the exam moves
+          on. The exam&rsquo;s own time still applies on top.
+        </p>
+      )}
       <div>
         <label className="label" htmlFor="q-stem">Question</label>
         <textarea id="q-stem" className="field min-h-24" required maxLength={5000} value={stem} onChange={(e) => setStem(e.target.value)} />

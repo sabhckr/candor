@@ -97,9 +97,10 @@ test("a candidate writes an answer and a person marks it", async ({ browser }) =
   await page.getByRole("button", { name: "Run the check" }).click();
   await page.getByRole("button", { name: "Start exam" }).click();
 
+  // Choosing an answer moves on by itself, so the written question comes up next.
   await page.getByRole("radio", { name: "The right one" }).check();
   await expect(page.getByText("✓ Saved")).toBeVisible();
-  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByText("Question 2 of 2")).toBeVisible();
 
   // The written question: a box, a word count and the limit, and no mark scheme anywhere.
   const box = page.getByLabel("Your answer");
@@ -110,16 +111,22 @@ test("a candidate writes an answer and a person marks it", async ({ browser }) =
   expect(await page.locator("body").innerText()).not.toContain("Look for:");
 
   await box.fill("The query and the data are sent to the database separately.");
-  await expect(page.getByText("10 of 40 words")).toBeVisible();
+  await expect(page.getByText("11 of 40 words")).toBeVisible();
   await expect(page.getByText("✓ Saved")).toBeVisible();
 
   // Over the limit: the page says so, and the server would refuse it.
   await box.fill("word ".repeat(45).trim());
   await expect(page.getByText(/over the 40-word limit/)).toBeVisible();
+  // Typing is held briefly before it is sent, so wait for it to land before reloading.
+  const saved = page.waitForResponse(
+    (r) => r.url().includes("/api/candidate/exam/answers") && r.request().method() === "POST",
+  );
   await box.fill("The query and the data are sent to the database separately.");
+  await saved;
 
-  // A refresh loses nothing.
+  // A refresh loses nothing. It opens on the first question again, as a fresh page does.
   await page.reload();
+  await page.getByRole("button", { name: /^Question 2,/ }).click();
   await expect(page.getByLabel("Your answer")).toHaveValue(
     "The query and the data are sent to the database separately.",
   );
@@ -150,12 +157,12 @@ test("a candidate writes an answer and a person marks it", async ({ browser }) =
 
   // A judgemental note is refused.
   await hr.getByLabel("Marks awarded").fill("4");
-  await hr.getByLabel(/^Note/).fill("Clearly dishonest");
+  await hr.getByLabel("Note (optional)").fill("Clearly dishonest");
   await hr.getByRole("button", { name: "Save marks" }).click();
   await expect(hr.getByText(/Remove: dishonest/)).toBeVisible();
 
   // With a plain note, the marks are recorded and the result completes.
-  await hr.getByLabel(/^Note/).fill("Covered the separation of query and data.");
+  await hr.getByLabel("Note (optional)").fill("Covered the separation of query and data.");
   await hr.getByRole("button", { name: "Save marks" }).click();
   await expect(hr.getByText("4 of 5 marks")).toBeVisible();
   await expect(hr.getByText(/written answer has not been marked yet/)).toHaveCount(0);

@@ -89,6 +89,9 @@ class QuestionVersion(Base):
     guidance: Mapped[str] = mapped_column(Text, default="")
     # Written questions only: a word limit shown to the candidate, or None for no limit.
     max_words: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # This question's own time to answer, in seconds, counted from when the candidate first
+    # opens it. None means the exam's own clock is the only limit.
+    time_limit_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     marks: Mapped[int] = mapped_column(Integer, default=1)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)

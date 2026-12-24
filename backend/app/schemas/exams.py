@@ -24,6 +24,10 @@ MAX_OPTIONS = 6
 # A written answer's word limit, when the question sets one.
 MIN_MAX_WORDS = 10
 MAX_MAX_WORDS = 2000
+# A question's own time to answer. Short enough to be strict, long enough to read and think
+# about the question; the exam's own clock still applies on top.
+MIN_QUESTION_SECONDS = 10
+MAX_QUESTION_SECONDS = 3600
 MAX_EXAM_QUESTIONS = 200
 MAX_IMPORT_BYTES = 1_000_000
 MAX_IMPORT_ROWS = 500
@@ -47,6 +51,11 @@ class QuestionIn(BaseModel):
     # candidate, and an optional word limit, which is shown to them.
     guidance: Guidance = ""
     max_words: int | None = Field(default=None, ge=MIN_MAX_WORDS, le=MAX_MAX_WORDS)
+    # This question's own time to answer, counted from when the candidate first opens it.
+    # None means the exam's clock is the only limit.
+    time_limit_seconds: int | None = Field(
+        default=None, ge=MIN_QUESTION_SECONDS, le=MAX_QUESTION_SECONDS
+    )
     marks: int = Field(default=1, ge=1, le=100)
 
     @property
@@ -88,6 +97,7 @@ class QuestionOut(BaseModel):
     correct_index: int | None
     guidance: str
     max_words: int | None
+    time_limit_seconds: int | None
     marks: int
     archived: bool
     created_at: datetime
@@ -529,6 +539,24 @@ class AwayIn(BaseModel):
 
 class BackIn(BaseModel):
     event_id: EventId
+    # The candidate has read and confirmed the strict warning. Required to return from an
+    # absence that only warns, so the warning cannot be clicked past or ignored.
+    acknowledged: bool = False
+
+
+class QuestionDeleteIn(BaseModel):
+    """Which questions to take out of the bank. Ids that are not this org's are ignored."""
+
+    ids: Annotated[list[uuid.UUID], Field(min_length=1, max_length=500)]
+
+
+class QuestionDeleteOut(BaseModel):
+    """What happened to them. A question nobody has sat is gone; one an exam pins or a
+    candidate was served is archived instead, so past reports keep what was asked."""
+
+    deleted: int
+    archived: int
+    archived_questions: list[QuestionOut] = []
 
 
 class ResitRequestIn(BaseModel):
@@ -552,6 +580,9 @@ class PaperOut(BaseModel):
     answers: dict[int, int | None]
     # {position: what the candidate wrote} for written questions.
     written_answers: dict[int, str] = Field(default_factory=dict)
+    # {position: milliseconds left} for questions with their own time that are already
+    # open. Absent means the question's own clock has not started.
+    question_time_left_ms: dict[int, int] = Field(default_factory=dict)
     clock: dict[str, object]
 
 

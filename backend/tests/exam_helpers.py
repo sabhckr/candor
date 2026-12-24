@@ -58,8 +58,11 @@ def written_question(n: int = 1, **over: Any) -> dict[str, Any]:
     }
 
 
-def make_exam(hr: Staff, n: int = 4, written: int = 0, **over: Any) -> dict[str, Any]:
-    """`n` choice questions, then `written` written ones, in that order."""
+def make_exam(
+    hr: Staff, n: int = 4, written: int = 0, seconds: int | None = None, **over: Any
+) -> dict[str, Any]:
+    """`n` choice questions, then `written` written ones, in that order. `seconds` gives
+    every question its own time to answer."""
     job = hr.post("/api/jobs", {"title": "Backend Developer"}).json()["id"]
     ids = []
     for i in range(n):
@@ -71,12 +74,13 @@ def make_exam(hr: Staff, n: int = 4, written: int = 0, **over: Any) -> dict[str,
                 "options": ["right", "wrong one", "wrong two", "wrong three"],
                 "correct_index": 0,
                 "marks": 2,
+                "time_limit_seconds": seconds,
             },
         )
         assert q.status_code == 201, q.text
         ids.append(q.json()["id"])
     for i in range(written):
-        q = hr.post("/api/questions", written_question(i))
+        q = hr.post("/api/questions", {**written_question(i), "time_limit_seconds": seconds})
         assert q.status_code == 201, q.text
         ids.append(q.json()["id"])
     safeguards = {

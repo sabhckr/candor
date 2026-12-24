@@ -3,7 +3,10 @@ import { expect, test, type Page } from "@playwright/test";
 const HR_EMAIL = process.env.E2E_HR_EMAIL ?? "hr@sample.candor.test";
 const PASSWORD = process.env.CANDOR_DEV_PASSWORD;
 
-test.skip(!PASSWORD, "set CANDOR_DEV_PASSWORD (see backend/.env) to run e2e tests");
+test.skip(
+  !PASSWORD || !process.env.CANDOR_LIVEKIT_API_KEY,
+  "needs CANDOR_DEV_PASSWORD and a LiveKit server (as the other live specs do)",
+);
 
 async function signIn(page: Page) {
   await page.goto("/login");

@@ -165,22 +165,38 @@ test("candidates in one live room; examiner sees all; the return rule and a re-s
   await hr.keyboard.press("Escape");
   await expect(tiles).toHaveCount(3);
 
-  // --- Ada leaves full screen and comes back in time --------------------------------
+  // --- Ada leaves full screen: a strict warning, and the exam carries on --------------
+  // Leaving full screen is a red flag and a warning the candidate has to confirm; it never
+  // ends the sitting, however long they are out, because ending it punished a slip of the
+  // hand as hard as anything else. There is no countdown to show.
   await ada.page.evaluate(() => document.exitFullscreen());
-  await expect(ada.page.getByRole("alertdialog", { name: "Come back to your exam" })).toBeVisible();
-  await expect(ada.page.getByText("The questions are hidden until you return to the exam.")).toBeAttached();
-  await ada.page.getByRole("button", { name: "Return to full screen" }).click();
+  const adaWarning = ada.page.getByRole("alertdialog", { name: "Strict warning" });
+  await expect(adaWarning).toBeVisible();
+  await expect(adaWarning).toContainText("You left full screen");
+  await expect(adaWarning).toContainText("Your exam has not ended");
+  await expect(ada.page.getByRole("alertdialog", { name: "Come back to your exam" })).toHaveCount(0);
+  // Long enough that the old 10-second rule would have ended it by now.
+  await ada.page.waitForTimeout(13_000);
+  await expect(adaWarning).toBeVisible();
+  await expect(ada.page.getByRole("heading", { name: "Your exam has ended" })).toHaveCount(0);
+  await adaWarning.getByRole("button", { name: "I understand, continue my exam" }).click();
   await expect(ada.page.getByRole("alertdialog")).toHaveCount(0);
   await expect(ada.page.getByText("Question 1 of 3")).toBeVisible();
   await expect(ada.page.getByRole("radio", { name: "Right" })).toBeEnabled();
 
-  // --- Ben leaves and does not come back: the sitting ends ----------------------------
-  await ben.page.evaluate(() => document.exitFullscreen());
+  // --- Ben hides the exam and does not come back: the sitting ends ---------------------
+  // Hiding the page still runs the 10-second return rule, as do losing focus and stopping
+  // a shared screen. Only full screen was taken out of it.
+  await ben.page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
   await expect(ben.page.getByRole("alertdialog", { name: "Come back to your exam" })).toBeVisible();
   await expect(hr.getByText("Away: 10-second countdown")).toBeVisible({ timeout: 10_000 });
   await expect(ben.page.getByRole("heading", { name: "Your exam has ended" })).toBeVisible({ timeout: 30_000 });
   await expect(ben.page.getByText("Exam ended · re-entry blocked")).toBeVisible();
-  await expect(ben.page.getByText(/you left full screen, and you did not return within 10 seconds/)).toBeVisible();
+  await expect(ben.page.getByText(/the exam was hidden or minimised, and you did not return within 10 seconds/)).toBeVisible();
   await ben.page.getByLabel("What happened (optional)").fill("A system dialog took over the screen.");
   await ben.page.getByRole("button", { name: "Send my request" }).click();
   await expect(ben.page.getByText(/Your request for a new sitting was sent/)).toBeVisible();
@@ -190,6 +206,8 @@ test("candidates in one live room; examiner sees all; the return rule and a re-s
   // --- HR gives Ben a new sitting -----------------------------------------------------
   await hr.goto(`/dashboard/exams/${exam.id}/board`);
   await expect(hr.getByText("Ended: left the exam")).toBeVisible();
+  // Ada's full-screen exit is a red flag the examiner can see, on a sitting still running.
+  await expect(hr.getByText("1 strict warning")).toBeVisible();
   await expect(hr.getByText(/Asked for a new sitting: “A system dialog took over the screen\.”/)).toBeVisible();
   await hr.getByRole("button", { name: "Give a new sitting" }).click();
   await hr.getByLabel(/Reason/).fill("A system dialog; the candidate asked.");

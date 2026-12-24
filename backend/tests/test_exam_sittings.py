@@ -1110,6 +1110,26 @@ def test_hr_can_add_time_back_with_an_audited_reason(app_client, hr, db):
 # ------------------------------------------------------------------ activity record
 
 
+def test_one_event_the_exam_cannot_store_does_not_cost_the_batch_it_came_in(app_client, hr):
+    """Otherwise the page, which reads a refusal as "the exam has stopped taking events",
+    would stop reporting and leave the rest of the sitting with no activity record."""
+    s, _exam, _row = ready(hr, app_client.app, safeguards={"fullscreen": True})
+    s.start()
+    r = s.post(
+        "/api/candidate/exam/events",
+        {
+            "events": [
+                {"type": "keystroke", "event_id": uuid.uuid4().hex, "details": {}},
+                {"type": "fullscreen_left", "event_id": uuid.uuid4().hex, "details": {}},
+                {"type": "paste_blocked", "event_id": uuid.uuid4().hex, "details": {"count": 1}},
+                {"type": "page_hidden", "event_id": uuid.uuid4().hex, "details": {}},
+            ]
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.json() == {"stored": 2}, "the two this exam records, and no refusal"
+
+
 def test_events_are_stored_once_in_order_and_only_what_the_exam_records(app_client, hr, db):
     s, _exam, row = ready(hr, app_client.app, safeguards={"fullscreen": True})
     s.start()
@@ -1120,12 +1140,21 @@ def test_events_are_stored_once_in_order_and_only_what_the_exam_records(app_clie
     s.event("fullscreen_entered", duration_ms=8000)
     s.event("page_hidden")
     s.event("page_visible", duration_ms=42_000)
-    # Not recorded by this exam (copy blocking and snapshots are off), unknown, or malformed.
-    assert s.event("paste_blocked", count=1).status_code == 409
-    assert s.event("camera_interrupted").status_code == 409
-    assert s.event("keystroke").status_code == 422
-    assert s.event("state_changed").status_code == 422
-    assert s.event("question_opened", position=99).status_code == 422
+    # Not recorded by this exam (copy blocking and snapshots are off), unknown, or malformed:
+    # none of them is stored, and none of them is an error for the batch it arrived in. The
+    # batch is a list of independent events; refusing it would throw away every other event
+    # in it, and the page reads a refusal as "the exam has stopped taking events" and stops
+    # reporting for good, leaving the rest of the sitting with no activity record at all.
+    for bad in (
+        ("paste_blocked", {"count": 1}),
+        ("camera_interrupted", {}),
+        ("keystroke", {}),
+        ("state_changed", {}),
+        ("question_opened", {"position": 99}),
+    ):
+        r = s.event(bad[0], **bad[1])
+        assert r.status_code == 200, f"{bad[0]} -> {r.text}"
+        assert r.json() == {"stored": 0}, bad[0]
     extra = s.post(
         "/api/candidate/exam/events",
         {

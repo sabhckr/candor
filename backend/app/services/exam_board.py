@@ -55,7 +55,7 @@ DECISION_LABELS = {
     "not_advance": "Do not advance",
 }
 # What the examiners are alerted to: a warning the candidate was shown, or leaving.
-STRICT = ("warning_strict", "left_exam", "screen_share_stopped", "connection_lost")
+STRICT = ("warning_strict", "left_exam", "screen_share_stopped", "connection_lost", "others_seen")
 WARNINGS = (*STRICT, "warning_focus")
 FOCUS_EVENTS = ("page_hidden", "focus_lost", "fullscreen_left")
 BLOCK_EVENTS = (

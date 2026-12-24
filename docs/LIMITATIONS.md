@@ -19,6 +19,9 @@ else is marked **not verified**.
 | Put the candidate's name and a session code faintly over each question | Prevent a watermarked photo being taken; it only makes one traceable |
 | Take a still from the camera at the agreed interval, if the exam uses snapshots | See anything between snapshots or outside the camera's view |
 | Keep correct answers on the server and mark choice questions there | Tell whether a second device, another person or an AI tool was used |
+| Count faces in the camera picture, and recognise a short list of everyday objects (a phone, a book, a tablet, a remote), and cover the questions while one is there | Know who the other person is, whose the object is, or why either is there. A reflection, a poster, a photograph or someone walking past behind can all read as a person, and the detector misses as well as over-calls |
+| Warn whenever the eyes leave the screen, and hold the exam after it keeps happening | Say where the eyes actually went, or why. Tight limits mean more wrong calls: a glance at the keyboard, bifocals, a second monitor or an eye condition can all read as a look away |
+| Give a question its own time to answer, counted on the server from when the candidate first opened it | Stop a candidate thinking about a question before they open it, or after its time has run out |
 | Show a written answer to a person with the mark scheme beside it, and record the marks they award | Mark a written answer itself, or judge how good one is. There is nothing to compare it against, so a person marks every one |
 | Keep a tamper-evident record of what happened and who looked at it | Prove misconduct. Every event is a reason to look, never proof |
 
@@ -26,6 +29,18 @@ No event is turned into a judgement, no score of a candidate's conduct exists, a
 rejects a candidate automatically. One rule ends a sitting by itself: the optional
 **10-second return rule** (below). It ends the sitting; it does not decide anything about
 the candidate, and HR can give a new sitting.
+
+Leaving full screen is deliberately not one of those: it is a red flag on the record and a
+strict warning the candidate has to confirm, and the exam carries on. Ending the exam
+punished a slip of the hand as hard as anything else. Hiding the page, losing focus and
+stopping a shared screen still run the return rule.
+
+The two strictest safeguards, warning on any look away and covering the screen when the
+camera sees anyone or anything else, are tuned tight on purpose and will therefore be
+wrong sometimes. Both only warn and record; neither concludes anything, and an examiner
+sees what was counted and when, never a verdict. The numbers that decide how strict they
+are sit in one block each, in `web/src/lib/exam/look-away.ts` and the watched-object list
+in `web/src/lib/live/vision-engine.ts`.
 
 ## By safeguard
 

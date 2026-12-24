@@ -158,6 +158,18 @@ export class SaveQueue {
     return true;
   }
 
+  /** Last chance before the page goes: start a request for everything still queued,
+   * without waiting for any of them. `flush` holds back while a save is on its way or a
+   * retry is pending, and `dispose` then throws the queue away, so without this an answer
+   * handed over at the last moment could be dropped having never been sent. A save already
+   * on its way is sent again rather than skipped: each carries its own event id, so the
+   * server stores it once however many times it arrives. */
+  sendPendingNow(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    for (const save of this.queue) void this.send(save).catch(() => undefined);
+  }
+
   dispose(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;

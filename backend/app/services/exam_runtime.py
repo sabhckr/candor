@@ -3,6 +3,7 @@ and marking. Correct answers never leave this module towards a candidate."""
 
 from __future__ import annotations
 
+import logging
 import random
 import uuid
 from collections.abc import Mapping
@@ -32,6 +33,8 @@ from app.models.enums import ActorType, ExamState, QuestionKind, QuestionSelecti
 from app.services import exam_sessions as sessions
 from app.services import livekit
 from app.services.exam_sessions import RUNNING, S, notify, record_event, transition
+
+log = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------ the paper
 
@@ -102,6 +105,7 @@ def paper_for_candidate(db: Session, es: ExamSession) -> list[dict[str, Any]]:
                 "stem": v.stem,
                 "options": [v.options[j] for j in q["options"]],
                 "max_words": v.max_words,
+                "time_limit_seconds": v.time_limit_seconds,
                 "marks": exam.marks_per_question or v.marks,
             }
         )
@@ -167,7 +171,9 @@ def clock(es: ExamSession, now: datetime | None = None) -> dict[str, Any]:
         paused_ms = max(0, int((now - as_utc(es.paused_at)).total_seconds() * 1000))
     left = max(0, _allowance_left_ms(es) - paused_ms)
     away_until = None
-    if es.away_since is not None:
+    # A warn-only absence has no countdown: it cannot run out, so the page must not show
+    # one. The candidate confirms the warning and carries on.
+    if es.away_since is not None and not warn_only(es.away_reason):
         away_until = as_utc(es.away_since) + timedelta(seconds=_grace_s())
     return {
         "server_now": now,
@@ -180,6 +186,8 @@ def clock(es: ExamSession, now: datetime | None = None) -> dict[str, Any]:
         "needs_examiner": es.paused_at is not None and left == 0 and not es.continue_allowed,
         # The 10-second return rule: set while the candidate is away from the exam.
         "away_reason": es.away_reason if es.away_since is not None else None,
+        # True while the absence only warns: there is a warning to confirm, not a countdown.
+        "away_warning_only": es.away_since is not None and warn_only(es.away_reason),
         "away_until": away_until,
         "away_remaining_ms": None
         if away_until is None
@@ -194,7 +202,9 @@ def enforce(db: Session, es: ExamSession, now: datetime | None = None) -> bool:
         return False
     now = now or utcnow()
     deadline = effective_deadline(es, now)
-    if es.away_since is not None:
+    # A warn-only absence never runs out: the sitting waits, under its own clock, for the
+    # candidate to confirm the warning. Only the exam's own deadline can end it.
+    if es.away_since is not None and not warn_only(es.away_reason):
         away_end = as_utc(es.away_since) + timedelta(seconds=_grace_s())
         enforce_at = away_end + timedelta(seconds=get_settings().exam_exit_network_slack_seconds)
         # Whichever came first decides: the exam's own end, or the end of the 10 seconds
@@ -311,6 +321,115 @@ def add_time(db: Session, es: ExamSession, minutes: int) -> None:
 # ------------------------------------------------------------------ answers and events
 
 
+def question_opens(db: Session, es: ExamSession) -> dict[int, datetime]:
+    """{position: when the candidate first opened it}, from the activity record.
+
+    The first open starts a question's own clock; opening it again does not, so going back
+    to look at an answered question cannot be used to get more time. Looking inside the
+    details in SQL is not portable, so the opens for this sitting are read in order and the
+    first one for each question wins. There is one per question the candidate looks at, so
+    this stays small.
+    """
+    out: dict[int, datetime] = {}
+    rows = db.execute(
+        select(SessionEvent.at, SessionEvent.details)
+        .where(SessionEvent.session_id == es.id, SessionEvent.type == "question_opened")
+        .order_by(SessionEvent.id)
+    )
+    for at, details in rows:
+        position = (details or {}).get("position")
+        if isinstance(position, int) and position not in out:
+            out[position] = as_utc(at)
+    return out
+
+
+def question_opened_at(db: Session, es: ExamSession, position: int) -> datetime | None:
+    """When the candidate first opened this question, or None if they never have."""
+    return question_opens(db, es).get(position)
+
+
+def clock_stops(db: Session, es: ExamSession) -> list[tuple[datetime, int]]:
+    """(when the clock started again, how long it had been stopped) for each pause so far.
+
+    `resume` credits the sitting's own deadline with `clock_stopped_ms` and records it, so
+    reading it back is how a question's own time is moved by exactly the same amount.
+    """
+    out: list[tuple[datetime, int]] = []
+    rows = db.execute(
+        select(SessionEvent.at, SessionEvent.details)
+        .where(SessionEvent.session_id == es.id, SessionEvent.type == "screen_share_resumed")
+        .order_by(SessionEvent.id)
+    )
+    for at, details in rows:
+        out.append((as_utc(at), int((details or {}).get("clock_stopped_ms") or 0)))
+    return out
+
+
+def question_deadlines(
+    db: Session, es: ExamSession, now: datetime | None = None
+) -> dict[int, datetime]:
+    """{position: when its own time runs out} for every question with a time of its own that
+    the candidate has already opened.
+
+    A question's time moves with a pause, by exactly what the pause credited to the
+    sitting's own deadline. Without that, a pause nobody chose -- a dropped screen share
+    pauses the sitting from the candidate's own browser -- would silently eat the time for
+    whichever question was open, and the two clocks would disagree. Capping it at what was
+    credited means a sitting that has used up its pause allowance gets no more question time
+    than exam time.
+    """
+    now = now or utcnow()
+    opens = question_opens(db, es)
+    stops = clock_stops(db, es)
+    # Paused right now: the clock has been stopped since it stopped, up to what is left.
+    paused_since = as_utc(es.paused_at) if es.paused_at is not None else None
+    out: dict[int, datetime] = {}
+    for position, version in enumerate(_versions(db, es)):
+        if version.time_limit_seconds is None:
+            continue
+        opened = opens.get(position)
+        if opened is None:
+            continue
+        # A question cannot be opened while the sitting is paused, so every pause that ended
+        # after it was opened began after it was opened too, and counts in full.
+        stopped_ms = sum(ms for at, ms in stops if at > opened)
+        if paused_since is not None:
+            running = max(0, int((now - max(paused_since, opened)).total_seconds() * 1000))
+            stopped_ms += min(running, _allowance_left_ms(es))
+        out[position] = opened + timedelta(
+            seconds=version.time_limit_seconds, milliseconds=stopped_ms
+        )
+    return out
+
+
+def question_deadline(db: Session, es: ExamSession, position: int) -> datetime | None:
+    """When this question's own time runs out, or None if it has no time of its own (or has
+    not been opened yet)."""
+    return question_deadlines(db, es).get(position)
+
+
+def question_time_left(db: Session, es: ExamSession) -> dict[int, int]:
+    """{position: milliseconds left} for every question with its own time that the
+    candidate has already opened. A question they have not opened is absent: its clock
+    starts when they first see it. Sent with the paper so a refresh, or a second tab,
+    cannot hand anyone a fresh allowance."""
+    now = utcnow()
+    return {
+        position: max(0, int((due - now).total_seconds() * 1000))
+        for position, due in question_deadlines(db, es, now).items()
+    }
+
+
+def question_time_up(db: Session, es: ExamSession, position: int) -> bool:
+    """Whether this question's own time has run out, with the same network slack the return
+    rule allows, so a save that left the candidate's computer in time is not lost."""
+    due = question_deadlines(db, es).get(position)
+    if due is None:
+        return False
+    slack = get_settings().exam_exit_network_slack_seconds
+    return utcnow() >= due + timedelta(seconds=slack)
+
+
 def save_answer(
     db: Session,
     es: ExamSession,
@@ -336,6 +455,8 @@ def save_answer(
     served = es.served or []
     if not 0 <= position < len(served):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown question")
+    if question_time_up(db, es, position):
+        raise HTTPException(status.HTTP_409_CONFLICT, "the time for this question has run out")
     version = version_at(db, es, position)
     written = version.kind is QuestionKind.WRITTEN
     if written and shown_index is not None:
@@ -418,6 +539,7 @@ def save_answer(
 CLIENT_EVENTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "question_opened": ("exam_activity", ("position",)),
     "first_interaction": ("exam_activity", ("position",)),
+    "question_time_up": ("exam_activity", ("position",)),
     "page_hidden": ("exam_fullscreen", ()),
     "page_visible": ("exam_fullscreen", ("duration_ms",)),
     "focus_lost": ("exam_fullscreen", ()),
@@ -441,6 +563,8 @@ CLIENT_EVENTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "look_away_unavailable": ("exam_look_away", ()),
     "talking_started": ("exam_look_away", ()),
     "talking_stopped": ("exam_look_away", ("duration_ms",)),
+    "others_seen": ("exam_look_away", ("people", "objects")),
+    "others_gone": ("exam_look_away", ("duration_ms",)),
     "warning_strict": ("exam_look_away", ("reason",)),
     "warning_focus": ("exam_look_away", ("reason",)),
     "warning_over": ("exam_look_away", ("reason", "duration_ms")),
@@ -457,19 +581,33 @@ def ingest_event(
     client_event_id: str,
     client_at: datetime | None,
 ) -> bool:
+    # Nothing here refuses the request. An event this exam does not record, or that this
+    # build does not know, or that names a question the paper does not have, is not stored
+    # and is not an error for the batch it arrived in: the batch is a list of independent
+    # events, refusing it would throw away every other event in it, and the page reads a
+    # refusal as "the exam has stopped taking events" and stops reporting for good -- which
+    # would leave the rest of the sitting with no activity record at all. What was stored is
+    # counted in the reply, and what was not is logged.
     spec = CLIENT_EVENTS.get(type_)
     if spec is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown event")
+        log.warning("exam event %r is not one this build stores", type_)
+        return False
     scope, fields = spec
     if not sessions.scope_on(iv, scope):
-        raise HTTPException(status.HTTP_409_CONFLICT, "this exam does not record that")
+        # Not recorded by this exam, so nothing is stored -- but this is not an error for
+        # the batch it arrived in. Refusing the whole request would throw away every other
+        # event in it, and the page reads a refusal as "the exam has stopped taking events"
+        # and stops reporting for good, which would leave the rest of the sitting with no
+        # activity record at all.
+        return False
     kept: dict[str, Any] = {}
     for f in fields:
         v = details.get(f)
         if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 86_400_000:
             kept[f] = v
     if "position" in fields and not 0 <= kept.get("position", -1) < len(es.served or []):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown question")
+        log.warning("exam event %r names a question this paper does not have", type_)
+        return False
     new = record_event(db, es, type_, kept, client_event_id=client_event_id, client_at=client_at)
     if new and type_ in WORTH_A_LOOK:
         notify(db, es)
@@ -494,6 +632,7 @@ WORTH_A_LOOK = frozenset(
         "room_disconnected",
         "looked_away",
         "face_not_seen",
+        "others_seen",
         "talking_started",
         "warning_strict",
         "warning_focus",
@@ -513,6 +652,18 @@ def heartbeat(db: Session, es: ExamSession) -> None:
 # ------------------------------------------------------------------ the 10-second return rule
 
 AWAY_REASONS = ("fullscreen", "hidden", "focus", "screen_share", "camera", "microphone")
+# Leaving for one of these never ends a sitting. The candidate is shown a strict warning,
+# the absence is a red flag on the record, and the exam carries on once they confirm it.
+# Only leaving full screen: ending the exam punished a slip of the hand as hard as anything
+# else, and a warning the candidate has to acknowledge says more. Hiding the page, losing
+# focus or stopping a shared screen still run the return rule as before.
+WARN_ONLY_REASONS = ("fullscreen",)
+# The warning word for it, from exam_labels.WARNING_WORDS.
+WARNING_LEFT_FULLSCREEN = 6
+
+
+def warn_only(reason: str | None) -> bool:
+    return reason in WARN_ONLY_REASONS
 
 
 # The agreement promises 10 seconds, word for word, so this is not a setting.
@@ -595,19 +746,39 @@ def mark_away(
         db,
         es,
         "left_exam",
-        {"reason": reason, "grace_s": _grace_s(), "client_event_id": client_event_id},
+        {
+            "reason": reason,
+            "grace_s": 0 if warn_only(reason) else _grace_s(),
+            "client_event_id": client_event_id,
+        },
         client_at=client_at,
     )
+    if warn_only(reason):
+        # A red flag on the record, and an alert to the examiner, the moment it happens.
+        # `reason` is the number from exam_labels.WARNING_WORDS, as every warning uses.
+        record_event(db, es, "warning_strict", {"reason": WARNING_LEFT_FULLSCREEN})
     notify(db, es, "exam_clock_changed")
 
 
-def mark_back(db: Session, es: ExamSession, *, client_event_id: str | None = None) -> None:
+def mark_back(
+    db: Session,
+    es: ExamSession,
+    *,
+    client_event_id: str | None = None,
+    acknowledged: bool = False,
+) -> None:
     """The candidate is back in the exam in time: the questions return. Refused while the
-    screen share the exam needs is still stopped, and too late once the time is up."""
+    screen share the exam needs is still stopped, too late once the time is up, and, for an
+    absence that only warns, until the candidate has confirmed the warning."""
     if es.state != S.ACTIVE or es.away_since is None:
         return
     if enforce(db, es):
         return
+    if warn_only(es.away_reason) and not acknowledged:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "read the warning and confirm it to carry on with the exam",
+        )
     if screen_stopped_now(db, es):
         raise HTTPException(
             status.HTTP_409_CONFLICT, "share your entire screen again to return to the exam"
@@ -639,6 +810,14 @@ def mark_back(db: Session, es: ExamSession, *, client_event_id: str | None = Non
         "returned_to_exam",
         {"reason": reason, "duration_ms": away_ms, "client_event_id": client_event_id},
     )
+    if warn_only(reason):
+        # Who confirmed what, and how long the exam was not in front of them.
+        record_event(
+            db,
+            es,
+            "warning_over",
+            {"reason": WARNING_LEFT_FULLSCREEN, "duration_ms": away_ms},
+        )
     notify(db, es, "exam_clock_changed")
 
 

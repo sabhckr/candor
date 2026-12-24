@@ -16,20 +16,38 @@ type Direction = keyof typeof DIRECTION;
 
 /** Seconds of face measurements used to learn the candidate's normal position. */
 export const LEARN_SECONDS = 15;
-export const DOWN_MS = 4000;
-export const SIDE_MS = 6000;
+
+// ---------------------------------------------------------------- how strict this is
+//
+// These are the whole of it: raise the times and the degrees to be more forgiving, lower
+// them to be stricter. They are deliberately tight, so a look to a corner of the screen or
+// off it is warned about rather than let go. Tight limits also mean more wrong calls: a
+// glance at the keyboard, bifocals, a second monitor or an eye condition can all read as a
+// look away, which is why a look away is never evidence of anything and an examiner sees
+// the time and the direction, not a verdict.
+export const DOWN_MS = 1200;
+export const SIDE_MS = 1200;
 /** Warned within five seconds of leaving the picture: measurements come once a second, and
  * the second in which someone leaves can still count as in view. */
 export const NO_FACE_MS = 2500;
 /** Seconds back at the screen before a look away counts as over (tracking flickers). */
-const BACK_MS = 1500;
+const BACK_MS = 1000;
 /** Degrees from the candidate's normal position. Webcams measure a downward look as smaller
  * than it is (the lids cover the eyes), so the limit for down is lower. */
-const DOWN_DEG = 12;
+const DOWN_DEG = 8;
 /** Looking right down, the lids hide the eyes: then a smaller tilt of the head is enough. */
-const DOWN_EYES_HIDDEN_DEG = 8;
-const UP_DEG = 25;
-const SIDE_DEG = 28;
+const DOWN_EYES_HIDDEN_DEG = 6;
+/** When the eyes can be measured and are on the screen, the head alone has to be well off
+ * before it counts: the eyes are what is followed, and people tilt their head to read. */
+const HEAD_ONLY_DOWN_DEG = 12;
+const HEAD_ONLY_SIDE_DEG = 28;
+/** People lean back and tilt their head up while thinking, with their eyes still on the
+ * screen, so the head-only limit for up is wide too. */
+const HEAD_ONLY_UP_DEG = 28;
+const UP_DEG = 14;
+/** A corner of the screen is a few degrees off centre on a laptop, so this is low enough to
+ * catch a look that leaves the page and high enough not to fire on reading across a line. */
+const SIDE_DEG = 15;
 
 export type LookReport = (type: "looked_away" | "looked_back" | "face_not_seen" | "face_seen_again", details: Record<string, number>) => void;
 type Angles = { yaw: number; pitch: number };
@@ -38,11 +56,17 @@ const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 
 /** Where a set of angles points, compared with normal. Down is checked first: a phone is
  * usually low and a little to one side. */
-function away(a: Angles, normal: Angles, downDeg = DOWN_DEG): Direction | null {
+function away(
+  a: Angles,
+  normal: Angles,
+  downDeg = DOWN_DEG,
+  sideDeg = SIDE_DEG,
+  upDeg = UP_DEG,
+): Direction | null {
   const yaw = a.yaw - normal.yaw, pitch = a.pitch - normal.pitch;
   if (pitch <= -downDeg) return "down";
-  if (Math.abs(yaw) >= SIDE_DEG) return yaw > 0 ? "left" : "right";
-  return pitch >= UP_DEG ? "up" : null;
+  if (Math.abs(yaw) >= sideDeg) return yaw > 0 ? "left" : "right";
+  return pitch >= upDeg ? "up" : null;
 }
 
 export class LookAwayWatcher {
@@ -126,6 +150,11 @@ export class LookAwayWatcher {
     // The eyes when they can be measured; the head too, as lowered lids hide the eyes.
     if (!this.normal.gaze) return away(head, this.normal.head);
     if (!gaze) return away(head, this.normal.head, DOWN_EYES_HIDDEN_DEG);
-    return away(gaze, this.normal.gaze) ?? away(head, this.normal.head);
+    // The eyes decide. The head is only a backstop for a look so far round that the eyes
+    // are no longer measured properly, which is why its limits stay wide here.
+    return (
+      away(gaze, this.normal.gaze) ??
+      away(head, this.normal.head, HEAD_ONLY_DOWN_DEG, HEAD_ONLY_SIDE_DEG, HEAD_ONLY_UP_DEG)
+    );
   }
 }

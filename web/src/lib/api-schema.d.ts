@@ -383,6 +383,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/questions/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete Questions
+         * @description Take questions out of the bank in one go, selected or all of them.
+         *
+         *     A question nobody has sat is deleted outright. One that an exam pins or a candidate was
+         *     served is archived instead: a past exam and its report must keep the question it
+         *     actually asked, so there is no way to make an old report unreadable from here. The
+         *     reply says which happened to how many, and returns the ones that were archived.
+         */
+        post: operations["delete_questions_api_questions_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/questions/{question_id}/archive": {
         parameters: {
             query?: never;
@@ -1193,7 +1218,8 @@ export interface paths {
         /**
          * Returned
          * @description The candidate is back in the exam. In time, the questions return; too late, the
-         *     sitting has already ended and the reply says so.
+         *     sitting has already ended and the reply says so. After an absence that only warns, the
+         *     questions return only once the candidate has confirmed the warning.
          */
         post: operations["returned_api_candidate_exam_back_post"];
         delete?: never;
@@ -2143,6 +2169,11 @@ export interface components {
         BackIn: {
             /** Event Id */
             event_id: string;
+            /**
+             * Acknowledged
+             * @default false
+             */
+            acknowledged: boolean;
         };
         /** BrowserResult */
         BrowserResult: {
@@ -3378,6 +3409,10 @@ export interface components {
             written_answers?: {
                 [key: string]: string;
             };
+            /** Question Time Left Ms */
+            question_time_left_ms?: {
+                [key: string]: number;
+            };
             /** Clock */
             clock: {
                 [key: string]: unknown;
@@ -3476,6 +3511,30 @@ export interface components {
          * @enum {string}
          */
         Provenance: "detected" | "ai_description" | "needs_verification" | "human";
+        /**
+         * QuestionDeleteIn
+         * @description Which questions to take out of the bank. Ids that are not this org's are ignored.
+         */
+        QuestionDeleteIn: {
+            /** Ids */
+            ids: string[];
+        };
+        /**
+         * QuestionDeleteOut
+         * @description What happened to them. A question nobody has sat is gone; one an exam pins or a
+         *     candidate was served is archived instead, so past reports keep what was asked.
+         */
+        QuestionDeleteOut: {
+            /** Deleted */
+            deleted: number;
+            /** Archived */
+            archived: number;
+            /**
+             * Archived Questions
+             * @default []
+             */
+            archived_questions: components["schemas"]["QuestionOut"][];
+        };
         /** QuestionImportIn */
         QuestionImportIn: {
             /** Content */
@@ -3522,6 +3581,8 @@ export interface components {
             guidance: string;
             /** Max Words */
             max_words?: number | null;
+            /** Time Limit Seconds */
+            time_limit_seconds?: number | null;
             /**
              * Marks
              * @default 1
@@ -3562,6 +3623,8 @@ export interface components {
             guidance: string;
             /** Max Words */
             max_words: number | null;
+            /** Time Limit Seconds */
+            time_limit_seconds: number | null;
             /** Marks */
             marks: number;
             /** Archived */
@@ -4860,6 +4923,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuestionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_questions_api_questions_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionDeleteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionDeleteOut"];
                 };
             };
             /** @description Validation Error */

@@ -61,8 +61,40 @@ Runs against a live stack with the sample organisation seeded:
 
 ```bash
 cd backend && set -a && . ./.env && set +a && .venv/bin/python -m app.devseed
-# start the API and web servers (see README), then:
+# start the API, then a PRODUCTION web build (see below), then:
 cd web && CANDOR_DEV_PASSWORD=… npm run e2e
+```
+
+**Run the exam specs against `next build && next start`, not `next dev`.** In development
+React's strict mode mounts the exam page, cleans up and mounts it again, and the cleanup
+stops the activity reporter for good, so no event ever reaches the server and every
+assertion about the activity record fails. Production does not double-invoke effects. The
+web server must also be on the port the API allows as an origin (3100 by default), or
+every staff request is refused with "origin not allowed".
+
+**`CANDOR_API_ORIGIN` is read when the web app is built, not when it starts.** It is baked
+into `.next/routes-manifest.json` by the rewrite in `web/next.config.ts`, so give it to the
+build and not only to `next start`:
+
+```bash
+cd web && CANDOR_API_ORIGIN=http://127.0.0.1:8100 npm run build
+CANDOR_API_ORIGIN=http://127.0.0.1:8100 npx next start -p 3100
+# check what the build actually points at:
+grep -o 'http://127.0.0.1:[0-9]*' .next/routes-manifest.json | sort -u
+```
+
+A plain `npm run build` silently repoints the proxy at the default (port 8000), and every
+staff request then fails with "Something went wrong on our side" at sign-in. Any later
+build, including the one in the checks above, overwrites the manifest, so rebuild with the
+variable before running the specs again.
+
+**Keep the LiveKit settings out of `backend/.env`.** Several backend tests check what the
+API does on a machine with no media server, and they read `.env` like the app does, so a
+real `CANDOR_LIVEKIT_*` in it makes them fail. Put them in `backend/.env.e2e` (gitignored)
+and source it only for the server and the specs:
+
+```bash
+cd backend && set -a && . ./.env && . ./.env.e2e && set +a && .venv/bin/uvicorn app.main:app --port 8100
 ```
 
 Chrome runs with `--use-fake-device-for-media-stream`, so the device check exercises the
@@ -118,7 +150,9 @@ Listed here so they are not forgotten or assumed. See [DECISIONS.md](DECISIONS.m
 server: each candidate publishes camera, microphone and screen; the test asks the media
 server what each may do (publish only, no names, examiner hidden); the examiner sees every
 tile play, opens one with sound and goes back to all; one candidate leaves full screen and
-returns in time, one does not and is ended, asks for a new sitting, and HR gives one.
+is shown a strict warning that never ends the sitting however long they stay out, and the
+examiner's board counts it; another hides the page, is ended by the 10-second return rule,
+asks for a new sitting, and HR gives one.
 
 ```bash
 livekit-server --dev --bind 127.0.0.1 --keys "APIe2e: <a secret of 32+ characters>"
@@ -145,6 +179,15 @@ that looks at the screen and then down, and checks that nothing is noted at firs
 down is noted, the live board warns, the exam carries on and only the face model is
 downloaded. It proves the chain, not accuracy on people. Passed on 23 Dec 2026.
 
+`e2e/exam-strict-rules.spec.ts` needs the same stack. It takes the strict rules one at a
+time in one sitting: choosing an answer moves on by itself; a paste, a copy and the
+right-click menu in a written answer are refused, the candidate is told why, repeated
+attempts are counted into one event on the record, and what was typed is still saved; a
+second drawn person in the camera covers the questions with a warning that cannot be
+clicked past, reaches the record, and uncovers them once they are gone; a question with its
+own time counts down, closes when the time is up, moves the exam on, is recorded once, and
+cannot be answered or restarted by going back to read it. Passed on 24 Dec 2026.
+
 ## Written-answer questions
 
 `tests/test_written_answers.py` (33 tests) covers the question bank, the CSV, the
@@ -152,16 +195,24 @@ candidate's paper and marking, on SQLite and PostgreSQL. `tests/unit/written-ans
 covers the save queue carrying text and the typing hold.
 
 **Not yet run in a browser.** The written answer box, its word count and the marking panel
-have not been opened in Chrome. `e2e/exam-written.spec.ts` is written for it and has **not
-been run**; run it and fix it before relying on it, the same caveat as `exam.spec.ts`.
+have not been opened in Chrome.
 
-## Written exams: what has not been run
+## What has been run
 
-`e2e/exam.spec.ts` (the candidate journey in a browser, including "nothing sent before
-Start" and "nothing sent after the end") was written without a browser available and has
-**not been run**. Run it and fix it before relying on it. The Phase 8 backend tests have
-run on SQLite only; run them once with `CANDOR_TEST_DATABASE_URL` set, which also tests the
-two new append-only triggers and the job queue's row locks.
+Every Playwright spec now runs green against a production build, including the two that
+were written blind and never executed (`exam.spec.ts` and `exam-written.spec.ts`). Running
+them for the first time found four wrong assertions in the specs and one real bug (a
+written answer typed in the last moment before a reload was lost). The four that need a
+LiveKit server skip without one.
+
+`e2e/responsive.spec.ts` checks the staff pages at 375, 768 and 1280 px and fails if
+anything is pushed off the side of the window where it cannot be reached. It saves a
+picture of each page at each width under `web/e2e-screens/` (gitignored).
+
+The backend tests run on SQLite by default and on PostgreSQL with
+`CANDOR_TEST_DATABASE_URL` set, which also covers the append-only triggers (including that
+the question-versions guard lets `delete_questions` through and nothing else) and the job
+queue's row locks. Both are run before every commit on this branch.
 
 Load test (never against production; raise the per-address rate limits for the run):
 

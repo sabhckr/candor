@@ -6,14 +6,24 @@ import csv
 import io
 import uuid
 from collections import Counter
+from dataclasses import dataclass
 
 from fastapi import HTTPException, status
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import delete as sql_delete
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.db import utcnow
-from app.models import Exam, ExamQuestion, Job, Question, QuestionVersion, User
+from app.models import (
+    Exam,
+    ExamQuestion,
+    ExamSession,
+    Job,
+    Question,
+    QuestionVersion,
+    User,
+)
 from app.models.enums import QuestionKind, QuestionSelection
 from app.schemas.exams import (
     MAX_IMPORT_ROWS,
@@ -29,6 +39,105 @@ from app.schemas.exams import (
 )
 
 # ------------------------------------------------------------------ questions
+
+
+def versions_in_use(db: Session, org_id: uuid.UUID, version_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+    """Which of these question versions something still points at: pinned to an exam, or
+    served to a candidate in a sitting. A version in use can never be deleted."""
+    if not version_ids:
+        return set()
+    used = set(
+        db.scalars(
+            select(ExamQuestion.question_version_id).where(
+                ExamQuestion.question_version_id.in_(version_ids)
+            )
+        )
+    )
+    # `served` is a JSON list of what each sitting was actually asked, which is the only
+    # record for an exam that draws its questions by topic rather than pinning them. There
+    # is no portable way to look inside it in SQL, so the lists are read and compared here.
+    # Only this org's sittings: another org's can hold none of its questions, and reading
+    # every sitting ever taken would be a full scan of the table on every delete.
+    wanted = {str(v) for v in version_ids}
+    sittings = db.scalars(
+        select(ExamSession.served)
+        .join(Exam, Exam.id == ExamSession.exam_id)
+        .where(Exam.org_id == org_id)
+    )
+    for served in sittings:
+        for item in served or []:
+            got = item.get("version_id")
+            if got in wanted:
+                used.add(uuid.UUID(got))
+    return used
+
+
+@dataclass(frozen=True)
+class DeletedQuestion:
+    """A question that is gone. Its row no longer exists, so what the audit log needs is
+    read off it while it still does."""
+
+    id: uuid.UUID
+    topic: str
+
+
+def delete_questions(
+    db: Session, org_id: uuid.UUID, question_ids: list[uuid.UUID]
+) -> tuple[list[DeletedQuestion], list[Question]]:
+    """Take questions out of the bank, and say which were deleted and which were archived.
+
+    A question nobody has sat is deleted outright, versions and all: nothing points at it,
+    so nothing is lost. One that an exam pins or a candidate was served is archived
+    instead, because a past exam and its report must keep what was actually asked. Ids
+    that are not this org's, or not questions at all, are ignored.
+    """
+    if not question_ids:
+        return [], []
+    questions = list(
+        db.scalars(select(Question).where(Question.org_id == org_id, Question.id.in_(question_ids)))
+    )
+    if not questions:
+        return [], []
+    mine = {q.id for q in questions}
+
+    # Archive every one of them first, and commit that, before deciding what can be deleted
+    # outright. An exam that draws its questions by topic only ever draws un-archived ones
+    # (`exam_runtime._draw`), so once this is committed no sitting that has not already
+    # started can be served any of these questions. Without it, a sitting starting at the
+    # same moment as this delete could write a `served` list pointing at a version that the
+    # check below had already decided nothing pointed at, and every later read of that
+    # sitting -- the candidate's paper, the board, its report -- would fail on a version
+    # that is no longer there.
+    now = utcnow()
+    for q in questions:
+        if q.archived_at is None:
+            q.archived_at = now
+            q.updated_at = now
+    db.commit()
+
+    versions = list(
+        db.scalars(select(QuestionVersion).where(QuestionVersion.question_id.in_(mine)))
+    )
+    used_versions = versions_in_use(db, org_id, {v.id for v in versions})
+    used_questions = {v.question_id for v in versions if v.id in used_versions}
+
+    # Read off what the audit log needs before the rows go, and hand back plain values:
+    # after the delete there is nothing left for the ORM to read these from.
+    deleted = [
+        DeletedQuestion(id=q.id, topic=q.topic) for q in questions if q.id not in used_questions
+    ]
+    archived = [q for q in questions if q.id in used_questions]
+
+    if deleted:
+        gone = {q.id for q in deleted}
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            # The append-only guard on question_versions lets a delete through only while
+            # this is set, and only for this transaction. Nothing above it has changed: the
+            # versions being removed were just checked to have nothing pointing at them.
+            db.execute(text("SET LOCAL candor.delete_unused_questions = 'on'"))
+        db.execute(sql_delete(QuestionVersion).where(QuestionVersion.question_id.in_(gone)))
+        db.execute(sql_delete(Question).where(Question.id.in_(gone)))
+    return deleted, archived
 
 
 def current_version(q: Question) -> QuestionVersion:
@@ -52,6 +161,7 @@ def question_out(q: Question) -> QuestionOut:
         correct_index=v.correct_index,
         guidance=v.guidance,
         max_words=v.max_words,
+        time_limit_seconds=v.time_limit_seconds,
         marks=v.marks,
         archived=q.archived_at is not None,
         created_at=q.created_at,
@@ -71,6 +181,7 @@ def _version(q: Question, number: int, body: QuestionIn, user: User) -> Question
         correct_index=body.correct_index,
         guidance=body.guidance,
         max_words=body.max_words,
+        time_limit_seconds=body.time_limit_seconds,
         marks=body.marks,
         created_by=user.id,
     )
@@ -106,6 +217,7 @@ def revise_question(db: Session, user: User, q: Question, body: QuestionIn) -> b
         and v.correct_index == body.correct_index
         and v.guidance == body.guidance
         and v.max_words == body.max_words
+        and v.time_limit_seconds == body.time_limit_seconds
         and v.marks == body.marks
     )
     if same:
@@ -133,6 +245,7 @@ CSV_COLUMNS = (
     "correct",
     "guidance",
     "max_words",
+    "time_limit_seconds",
 )
 # Always needed. A file without a `kind` column holds choice questions only, so it still
 # needs the option and correct columns and gets the same message as before.
@@ -225,6 +338,12 @@ def parse_questions_csv(db: Session, org_id: uuid.UUID, content: str) -> list[Im
                 max_words = int(cell["max_words"])
             except ValueError:
                 errors.append("max_words: must be a whole number")
+        seconds: int | None = None
+        if cell.get("time_limit_seconds"):
+            try:
+                seconds = int(cell["time_limit_seconds"])
+            except ValueError:
+                errors.append("time_limit_seconds: must be a whole number of seconds")
         marks = 1
         if cell.get("marks"):
             try:
@@ -244,6 +363,7 @@ def parse_questions_csv(db: Session, org_id: uuid.UUID, content: str) -> list[Im
                         "correct_index": None if correct is None else correct - 1,
                         "guidance": cell.get("guidance", "") if written else "",
                         "max_words": max_words,
+                        "time_limit_seconds": seconds,
                         "marks": marks,
                     }
                 )

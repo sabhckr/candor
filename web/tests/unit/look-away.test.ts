@@ -44,9 +44,21 @@ test("a small head tilt counts only while the lids hide the eyes", () => {
   assert.deepEqual(types(run([{ pitch: -18, gaze: [0, -12] }, 30])), []);
 });
 
-test("short glances and normal reading are not noted", () => {
-  const r = run([{ pitch: -30, gaze: [0, -35] }, 3], [{}, 5], [{ yaw: 35, gaze: [40, -8] }, 5], [{}, 3], [{ gaze: [12, -15] }, 60]);
-  assert.deepEqual(r.out, []);
+test("reading the question is not noted, but a look off the screen is, quickly", () => {
+  // Reading across and down the question: within where this candidate normally looks.
+  assert.deepEqual(types(run([{ gaze: [12, -15] }, 60])), []);
+  // A flicker of a glance, shorter than the hold, is still let go.
+  assert.deepEqual(types(run([{ pitch: -30, gaze: [0, -35] }, 1], [{}, 5])), []);
+  // A few seconds down at a phone, or round to one side, is warned about. The old limits
+  // let both of these go; the exam is strict about the eyes now.
+  assert.deepEqual(types(run([{ pitch: -30, gaze: [0, -35] }, 3], [{}, 5])), ["looked_away", "looked_back"]);
+  assert.deepEqual(types(run([{ yaw: 35, gaze: [40, -8] }, 3], [{}, 5])), ["looked_away", "looked_back"]);
+});
+
+test("a look to a corner of the screen is warned about", () => {
+  // Far enough off centre to be past the edge of a laptop screen, eyes only.
+  assert.deepEqual(types(run([{ gaze: [18, -8] }, 3], [{}, 5])), ["looked_away", "looked_back"]);
+  assert.deepEqual(types(run([{ gaze: [-18, -8] }, 3], [{}, 5])), ["looked_away", "looked_back"]);
 });
 
 test("a brief flicker back does not split one look into two", () => {
@@ -102,4 +114,13 @@ test("the switch turns on the live room it needs, and goes off with it", () => {
   assert.ok(on.look_away && on.group_room && on.screen_share);
   assert.equal(switchSafeguard(on, "group_room", false).look_away, false);
   assert.equal(switchSafeguard(on, "screen_share", false).look_away, false);
+});
+
+test("leaning back with the eyes still on the screen is not a look away", () => {
+  // Found in review: the head-only backstop was widened for down and sideways but still
+  // used the tight upward limit, so a 15-degree head tilt back counted even though the
+  // eyes were measured and centred. The eyes decide; the head is only a backstop.
+  assert.deepEqual(types(run([{ pitch: 7, gaze: [0, -8] }, 30])), []);
+  // Far enough back that the eyes are no longer measured properly, it still counts.
+  assert.deepEqual(types(run([{ pitch: 22, gaze: [0, -8] }, 6])), ["looked_away"]);
 });

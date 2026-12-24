@@ -23,7 +23,7 @@ alternative arrangement, not a penalty.
 | Hash-chained audit log + append-only DB triggers | working, tested |
 | Written exams (Phase 8): question bank, exams, invitations by email, consent, email approval, identity photo, exam page with server clock and autosave, screen-share pause, copy blocking, watermark, snapshots with 7-day deletion, live board, marking, PDF and Excel reports | built; API-tested on SQLite **and PostgreSQL**; **not yet checked in a browser**; helper and video evidence in exams not built. See docs/ROADMAP.md and docs/LIMITATIONS.md |
 | Written-answer questions: a question answered in writing instead of by choosing, with a mark scheme for the marker, an optional word limit, and marks awarded per answer by a person | built; API-tested on SQLite and PostgreSQL; **not yet checked in a browser**. Candor never marks a written answer, and a sitting waiting on one reports "Awaiting marking", not a pass or fail |
-| Live exam room: every candidate's camera, microphone and screen on one examiner page (LiveKit), open one with sound and go back to all; optional 10-second return rule that ends a sitting when the candidate leaves; re-sit requests that HR grants | built; API-tested on SQLite and PostgreSQL; end-to-end tested in Chrome with a local LiveKit server and three candidates. Needs a LiveKit server (`CANDOR_LIVEKIT_*`). See docs/LIMITATIONS.md |
+| Live exam room: every candidate's camera, microphone and screen on one examiner page (LiveKit), open one with sound and go back to all; optional 10-second return rule that ends a sitting when the candidate hides the page, loses focus or stops sharing (leaving full screen warns and is flagged instead, and the exam carries on once the candidate confirms); re-sit requests that HR grants | built; API-tested on SQLite and PostgreSQL; end-to-end tested in Chrome with a local LiveKit server and three candidates. Needs a LiveKit server (`CANDOR_LIVEKIT_*`). See docs/LIMITATIONS.md |
 | Live interview room: P2P video, explicit Join, monitoring indicator, withdraw mid-interview | working; e2e with synthetic devices |
 | On-device face, approximate gaze, head pose, posture, hands, audio measurements | working; pipeline e2e-tested, accuracy not yet measured on real faces |
 | Eye measurement (eyelids, blinks, iris / pupil-centre, gaze angles, optional calibration) | working; unit-tested; real-face accuracy not yet measured; pupil size deliberately not measured |
@@ -102,7 +102,13 @@ Details, including the PostgreSQL run and what each suite covers, are in
 
 * Webcam gaze, head pose and hand tracking are approximate. They vary with hardware,
   glasses, lighting and individual differences, and Candor never treats them as evidence of
-  honesty, ability or anything else about the person.
+  honesty, ability or anything else about the person. The exam's look-away limits are
+  deliberately tight, so they will call a glance at the keyboard a look away sometimes;
+  they warn and record, and decide nothing.
+* Looking for objects besides the candidate recognises a short list of everyday things (a
+  phone, a book, a tablet, a remote) and will both miss and over-call. A second face can be
+  a reflection, a poster or someone walking past. It covers the exam and asks; it never
+  concludes anything.
 * Video is peer to peer: production needs a TURN server, and the API currently runs as a
   single process (the live event bus is in memory).
 * Only the candidate's microphone is transcribed.

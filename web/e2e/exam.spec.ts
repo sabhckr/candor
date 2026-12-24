@@ -84,7 +84,11 @@ test("a candidate takes a written exam and HR sees the marked report", async ({ 
   page.on("request", (r) => {
     if (MONITORING.test(r.url())) monitoring.push(new URL(r.url()).pathname);
   });
-  page.on("websocket", (ws) => monitoring.push(new URL(ws.url()).pathname));
+  // Only the exam's own socket. The dev server has its own for hot reload, which is not
+  // monitoring and must not count.
+  page.on("websocket", (ws) => {
+    if (MONITORING.test(ws.url())) monitoring.push(new URL(ws.url()).pathname);
+  });
 
   await page.goto(link.replace(/^https?:\/\/[^/]+/, ""));
   await expect(page.getByRole("heading", { name: /^Hello Exam Candidate/ })).toBeVisible();
@@ -115,12 +119,14 @@ test("a candidate takes a written exam and HR sees the marked report", async ({ 
   await expect(page.getByRole("timer")).toContainText(/0?9:\d\d|10:00/);
   await expect(page.getByText("Question 1 of 3")).toBeVisible();
 
-  // Answer the first two; the third stays unanswered.
+  // Answer the first two; the third stays unanswered. Choosing an answer moves on by
+  // itself, so there is no Next to press between them.
   await page.getByRole("radio", { name: "The right one" }).check();
   await expect(page.getByText("✓ Saved")).toBeVisible();
-  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByText("Question 2 of 3")).toBeVisible();
   await page.getByRole("radio", { name: "A wrong one" }).check();
   await expect(page.getByText("✓ Saved")).toBeVisible();
+  await expect(page.getByText("Question 3 of 3")).toBeVisible();
 
   // A refresh loses nothing.
   await page.reload();

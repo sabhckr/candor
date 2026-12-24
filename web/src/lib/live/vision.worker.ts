@@ -17,7 +17,7 @@ import * as vision from "@mediapipe/tasks-vision";
 import { VisionEngine } from "./vision-engine.ts";
 
 export type ToWorker =
-  | { type: "init"; wasmBase: string; faceOnly?: boolean }
+  | { type: "init"; wasmBase: string; faceOnly?: boolean; watchOthers?: boolean }
   | { type: "stream"; readable: ReadableStream<VideoFrame> }
   | { type: "frame"; image: ImageBitmap; captureEpoch: number; skipped: number }
   | { type: "pause"; paused: boolean }
@@ -173,7 +173,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
   const m = e.data;
   if (m.type === "init") {
     try {
-      await engine.load(vision, m.wasmBase, moduleWorker, m.faceOnly);
+      await engine.load(vision, m.wasmBase, moduleWorker, m.faceOnly, m.watchOthers);
       if (!running) return engine.close();
       if (!engine.loaded) throw new Error("no tracking model could load");
       flushTimer = setInterval(() => engine.flush(), 1000);

@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Newsreader } from "next/font/google";
 import "./globals.css";
 
@@ -9,6 +9,15 @@ const newsreader = Newsreader({
   subsets: ["latin"],
   style: ["normal", "italic"],
 });
+
+/** Stated rather than left to the default: an exam can be sat on a small laptop or a
+ * tablet, and `viewport-fit` keeps the page clear of a notch. The page can still be
+ * zoomed, which a default of `maximum-scale=1` would prevent and some candidates need. */
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
 
 export const metadata: Metadata = {
   title: { default: "Candor", template: "%s · Candor" },
