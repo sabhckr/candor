@@ -41,6 +41,9 @@ const DOWN_EYES_HIDDEN_DEG = 6;
  * before it counts: the eyes are what is followed, and people tilt their head to read. */
 const HEAD_ONLY_DOWN_DEG = 12;
 const HEAD_ONLY_SIDE_DEG = 28;
+/** People lean back and tilt their head up while thinking, with their eyes still on the
+ * screen, so the head-only limit for up is wide too. */
+const HEAD_ONLY_UP_DEG = 28;
 const UP_DEG = 14;
 /** A corner of the screen is a few degrees off centre on a laptop, so this is low enough to
  * catch a look that leaves the page and high enough not to fire on reading across a line. */
@@ -53,11 +56,17 @@ const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 
 /** Where a set of angles points, compared with normal. Down is checked first: a phone is
  * usually low and a little to one side. */
-function away(a: Angles, normal: Angles, downDeg = DOWN_DEG, sideDeg = SIDE_DEG): Direction | null {
+function away(
+  a: Angles,
+  normal: Angles,
+  downDeg = DOWN_DEG,
+  sideDeg = SIDE_DEG,
+  upDeg = UP_DEG,
+): Direction | null {
   const yaw = a.yaw - normal.yaw, pitch = a.pitch - normal.pitch;
   if (pitch <= -downDeg) return "down";
   if (Math.abs(yaw) >= sideDeg) return yaw > 0 ? "left" : "right";
-  return pitch >= UP_DEG ? "up" : null;
+  return pitch >= upDeg ? "up" : null;
 }
 
 export class LookAwayWatcher {
@@ -145,7 +154,7 @@ export class LookAwayWatcher {
     // are no longer measured properly, which is why its limits stay wide here.
     return (
       away(gaze, this.normal.gaze) ??
-      away(head, this.normal.head, HEAD_ONLY_DOWN_DEG, HEAD_ONLY_SIDE_DEG)
+      away(head, this.normal.head, HEAD_ONLY_DOWN_DEG, HEAD_ONLY_SIDE_DEG, HEAD_ONLY_UP_DEG)
     );
   }
 }

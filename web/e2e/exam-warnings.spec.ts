@@ -84,7 +84,7 @@ test("out of view, out of the exam and talking: warned, alerted, recorded and ma
   await shot(hr, "examiner-room");
   await page.waitForTimeout(3_000);
   await set("screen");
-  await strict.getByRole("button", { name: "I am here, continue my exam" }).click();
+  await strict.getByRole("button", { name: "I understand, continue my exam" }).click();
   await expect(strict).toBeHidden();
   await page.getByText("Right", { exact: true }).click();
 
@@ -96,7 +96,7 @@ test("out of view, out of the exam and talking: warned, alerted, recorded and ma
   console.log(`DBG left -> warning ${Date.now() - from} ms`);
   expect(Date.now() - from).toBeLessThan(5_000);
   await page.waitForTimeout(3_000);
-  await strict.getByRole("button", { name: "I am here, continue my exam" }).click();
+  await strict.getByRole("button", { name: "I understand, continue my exam" }).click();
   await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
 
   // Talking: only the reminder at the top.

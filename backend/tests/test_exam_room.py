@@ -176,7 +176,10 @@ def test_a_long_look_away_warns_examiners_and_changes_nothing_else(hr, app_clien
     s.start()
     r = s.event("looked_away", direction=3, yaw=40)
     if not on:
-        assert r.status_code == 409
+        # Not recorded by this exam, so nothing is stored -- but the request is not refused,
+        # which would stop the page reporting anything else for the rest of the sitting.
+        assert r.status_code == 200
+        assert r.json() == {"stored": 0}
         return
     assert r.status_code < 300
     assert s.event("looked_back", direction=3, duration_ms=9000).status_code < 300
@@ -697,3 +700,37 @@ def test_the_grace_period_is_the_ten_seconds_the_agreement_states():
 
     assert exam_runtime.EXIT_GRACE_SECONDS == 10
     assert "10 seconds" in json.dumps(NOTICE_BODY)
+
+
+def test_someone_else_in_view_is_stored_and_worth_a_look(hr, app_client, db, livekit_on):
+    """Covering the screen has to reach the record, or the sitting goes blind.
+
+    The page reports these two the moment it covers the questions. While the API did not
+    know them it refused the whole batch they arrived in, and the page reads a refusal as
+    "stop reporting" -- so the first time anyone else came into view, every event after it
+    was lost for the rest of the sitting: no looks away, no absences, nothing.
+    """
+    exam = make_exam(hr, safeguards={**ROOM, "look_away": True})
+    row = invite(hr, exam, [add_candidate(hr)])[0]
+    s = Sitter(app_client.app, "sam@example.org")
+    s.to_ready()
+    s.start()
+    assert s.event("others_seen", people=1, objects=0).json() == {"stored": 1}
+    assert s.event("others_gone", duration_ms=4000).json() == {"stored": 1}
+    es = db.scalar(select(ExamSession))
+    rows = {
+        e.type: e.details
+        for e in db.scalars(select(SessionEvent).where(SessionEvent.session_id == es.id))
+    }
+    assert rows["others_seen"] == {"people": 1, "objects": 0}
+    assert rows["others_gone"] == {"duration_ms": 4000}
+    # The examiner is told, and it counts as a strict warning on the board.
+    assert "others_seen" in exam_runtime.WORTH_A_LOOK
+    board = hr.get(f"/api/exams/{exam['id']}/sittings").json()
+    mine = next(x for x in board if x["session_id"] == row["session_id"])
+    assert mine["chip"] == "warning"
+    assert mine["strict_warnings"] >= 1
+    report = hr.get(f"/api/exam-sittings/{row['session_id']}").text
+    assert "Someone or something else came into view of the camera" in report
+    # And the sitting keeps recording afterwards.
+    assert s.event("question_opened", position=1).json() == {"stored": 1}

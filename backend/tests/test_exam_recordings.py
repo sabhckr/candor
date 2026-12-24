@@ -64,9 +64,14 @@ def test_each_warning_alerts_the_examiner_by_reason(hr, app_client):
 
 
 def test_warnings_need_the_agreement_that_lists_them(hr, app_client):
+    """Nothing the agreement does not list is stored. The request still succeeds: a batch is
+    a list of independent events, and refusing it would throw away the rest of them and stop
+    the page reporting anything for the rest of the sitting."""
     _exam, s = _running(hr, app_client.app, ROOM)
     for kind in ("warning_strict", "warning_focus", "warning_over", "talking_started"):
-        assert s.event(kind, reason=1).status_code == 409
+        r = s.event(kind, reason=1)
+        assert r.status_code == 200, r.text
+        assert r.json() == {"stored": 0}, kind
 
 
 # ------------------------------------------------------------------ marked periods

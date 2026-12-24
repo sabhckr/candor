@@ -155,7 +155,7 @@ EVENT_LABELS: dict[str, str] = {
     "screen_share_stopped": "Screen sharing stopped; exam paused",
     "screen_share_resumed": "Screen sharing resumed; exam paused{dur}",
     "screen_share_refused": "Shared a window or tab; asked to share the entire screen",
-    "question_time_up": "Time ran out on question {q}",
+    "question_time_up": "Time ran out on {q}",
     "others_seen": "Someone or something else came into view of the camera; the exam was covered",
     "others_gone": "The camera saw only the candidate again{dur}",
     "copy_blocked": "Copy blocked{times}",
@@ -208,6 +208,11 @@ def label(ev: SessionEvent) -> str:
         return STATE_LABELS.get(str(d.get("to")), "Status changed")
     if ev.type == "screen_share_stopped" and d.get("paused") is False:
         return "Screen sharing stopped"
+    # An absence that only warns starts no countdown, so it must not be recorded as one:
+    # `mark_away` writes `grace_s: 0` for it and the sitting carries on.
+    if ev.type == "left_exam" and d.get("grace_s") == 0:
+        why = AWAY_WORDS.get(str(d.get("reason")), "the exam was not in front")
+        return f"{why.capitalize()}; strict warning shown, the exam carried on"
     tpl = EVENT_LABELS.get(ev.type)
     if tpl is None:
         return ev.type.replace("_", " ").capitalize()

@@ -58,9 +58,9 @@ export class VisionTracker {
     private cb: VisionCallbacks,
     /** Load the face model only (exams): less to download and less work. */
     private faceOnly = false,
-    /** Also watch for other people and for objects that do not belong in front of someone
-     * sitting an exam. Defaults to following `faceOnly`. */
-    private watchOthers = !faceOnly,
+    /** Also look for objects that do not belong in front of someone sitting an exam. Off
+     * unless asked for: it is another model to download and more work every second. */
+    private watchOthers = false,
   ) {}
 
   async start(): Promise<void> {

@@ -3,6 +3,7 @@ and marking. Correct answers never leave this module towards a candidate."""
 
 from __future__ import annotations
 
+import logging
 import random
 import uuid
 from collections.abc import Mapping
@@ -32,6 +33,8 @@ from app.models.enums import ActorType, ExamState, QuestionKind, QuestionSelecti
 from app.services import exam_sessions as sessions
 from app.services import livekit
 from app.services.exam_sessions import RUNNING, S, notify, record_event, transition
+
+log = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------ the paper
 
@@ -318,34 +321,91 @@ def add_time(db: Session, es: ExamSession, minutes: int) -> None:
 # ------------------------------------------------------------------ answers and events
 
 
-def question_opened_at(db: Session, es: ExamSession, position: int) -> datetime | None:
-    """When the candidate first opened this question, from the activity record, or None if
-    they never have. The first open starts the question's own clock; opening it again does
-    not, so going back to look at an answered question cannot be used to get more time."""
-    # Looking inside the details in SQL is not portable, so the opens for this sitting are
-    # read in order and the first one for this question wins. There is one per question the
-    # candidate looks at, so this stays small.
+def question_opens(db: Session, es: ExamSession) -> dict[int, datetime]:
+    """{position: when the candidate first opened it}, from the activity record.
+
+    The first open starts a question's own clock; opening it again does not, so going back
+    to look at an answered question cannot be used to get more time. Looking inside the
+    details in SQL is not portable, so the opens for this sitting are read in order and the
+    first one for each question wins. There is one per question the candidate looks at, so
+    this stays small.
+    """
+    out: dict[int, datetime] = {}
     rows = db.execute(
         select(SessionEvent.at, SessionEvent.details)
         .where(SessionEvent.session_id == es.id, SessionEvent.type == "question_opened")
         .order_by(SessionEvent.id)
     )
     for at, details in rows:
-        if (details or {}).get("position") == position:
-            return as_utc(at)
-    return None
+        position = (details or {}).get("position")
+        if isinstance(position, int) and position not in out:
+            out[position] = as_utc(at)
+    return out
+
+
+def question_opened_at(db: Session, es: ExamSession, position: int) -> datetime | None:
+    """When the candidate first opened this question, or None if they never have."""
+    return question_opens(db, es).get(position)
+
+
+def clock_stops(db: Session, es: ExamSession) -> list[tuple[datetime, int]]:
+    """(when the clock started again, how long it had been stopped) for each pause so far.
+
+    `resume` credits the sitting's own deadline with `clock_stopped_ms` and records it, so
+    reading it back is how a question's own time is moved by exactly the same amount.
+    """
+    out: list[tuple[datetime, int]] = []
+    rows = db.execute(
+        select(SessionEvent.at, SessionEvent.details)
+        .where(SessionEvent.session_id == es.id, SessionEvent.type == "screen_share_resumed")
+        .order_by(SessionEvent.id)
+    )
+    for at, details in rows:
+        out.append((as_utc(at), int((details or {}).get("clock_stopped_ms") or 0)))
+    return out
+
+
+def question_deadlines(
+    db: Session, es: ExamSession, now: datetime | None = None
+) -> dict[int, datetime]:
+    """{position: when its own time runs out} for every question with a time of its own that
+    the candidate has already opened.
+
+    A question's time moves with a pause, by exactly what the pause credited to the
+    sitting's own deadline. Without that, a pause nobody chose -- a dropped screen share
+    pauses the sitting from the candidate's own browser -- would silently eat the time for
+    whichever question was open, and the two clocks would disagree. Capping it at what was
+    credited means a sitting that has used up its pause allowance gets no more question time
+    than exam time.
+    """
+    now = now or utcnow()
+    opens = question_opens(db, es)
+    stops = clock_stops(db, es)
+    # Paused right now: the clock has been stopped since it stopped, up to what is left.
+    paused_since = as_utc(es.paused_at) if es.paused_at is not None else None
+    out: dict[int, datetime] = {}
+    for position, version in enumerate(_versions(db, es)):
+        if version.time_limit_seconds is None:
+            continue
+        opened = opens.get(position)
+        if opened is None:
+            continue
+        # A question cannot be opened while the sitting is paused, so every pause that ended
+        # after it was opened began after it was opened too, and counts in full.
+        stopped_ms = sum(ms for at, ms in stops if at > opened)
+        if paused_since is not None:
+            running = max(0, int((now - max(paused_since, opened)).total_seconds() * 1000))
+            stopped_ms += min(running, _allowance_left_ms(es))
+        out[position] = opened + timedelta(
+            seconds=version.time_limit_seconds, milliseconds=stopped_ms
+        )
+    return out
 
 
 def question_deadline(db: Session, es: ExamSession, position: int) -> datetime | None:
     """When this question's own time runs out, or None if it has no time of its own (or has
     not been opened yet)."""
-    version = version_at(db, es, position)
-    if version.time_limit_seconds is None:
-        return None
-    opened = question_opened_at(db, es, position)
-    if opened is None:
-        return None
-    return opened + timedelta(seconds=version.time_limit_seconds)
+    return question_deadlines(db, es).get(position)
 
 
 def question_time_left(db: Session, es: ExamSession) -> dict[int, int]:
@@ -354,18 +414,16 @@ def question_time_left(db: Session, es: ExamSession) -> dict[int, int]:
     starts when they first see it. Sent with the paper so a refresh, or a second tab,
     cannot hand anyone a fresh allowance."""
     now = utcnow()
-    out: dict[int, int] = {}
-    for position in range(len(es.served or [])):
-        due = question_deadline(db, es, position)
-        if due is not None:
-            out[position] = max(0, int((due - now).total_seconds() * 1000))
-    return out
+    return {
+        position: max(0, int((due - now).total_seconds() * 1000))
+        for position, due in question_deadlines(db, es, now).items()
+    }
 
 
 def question_time_up(db: Session, es: ExamSession, position: int) -> bool:
     """Whether this question's own time has run out, with the same network slack the return
     rule allows, so a save that left the candidate's computer in time is not lost."""
-    due = question_deadline(db, es, position)
+    due = question_deadlines(db, es).get(position)
     if due is None:
         return False
     slack = get_settings().exam_exit_network_slack_seconds
@@ -481,6 +539,7 @@ def save_answer(
 CLIENT_EVENTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "question_opened": ("exam_activity", ("position",)),
     "first_interaction": ("exam_activity", ("position",)),
+    "question_time_up": ("exam_activity", ("position",)),
     "page_hidden": ("exam_fullscreen", ()),
     "page_visible": ("exam_fullscreen", ("duration_ms",)),
     "focus_lost": ("exam_fullscreen", ()),
@@ -504,6 +563,8 @@ CLIENT_EVENTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "look_away_unavailable": ("exam_look_away", ()),
     "talking_started": ("exam_look_away", ()),
     "talking_stopped": ("exam_look_away", ("duration_ms",)),
+    "others_seen": ("exam_look_away", ("people", "objects")),
+    "others_gone": ("exam_look_away", ("duration_ms",)),
     "warning_strict": ("exam_look_away", ("reason",)),
     "warning_focus": ("exam_look_away", ("reason",)),
     "warning_over": ("exam_look_away", ("reason", "duration_ms")),
@@ -520,19 +581,33 @@ def ingest_event(
     client_event_id: str,
     client_at: datetime | None,
 ) -> bool:
+    # Nothing here refuses the request. An event this exam does not record, or that this
+    # build does not know, or that names a question the paper does not have, is not stored
+    # and is not an error for the batch it arrived in: the batch is a list of independent
+    # events, refusing it would throw away every other event in it, and the page reads a
+    # refusal as "the exam has stopped taking events" and stops reporting for good -- which
+    # would leave the rest of the sitting with no activity record at all. What was stored is
+    # counted in the reply, and what was not is logged.
     spec = CLIENT_EVENTS.get(type_)
     if spec is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown event")
+        log.warning("exam event %r is not one this build stores", type_)
+        return False
     scope, fields = spec
     if not sessions.scope_on(iv, scope):
-        raise HTTPException(status.HTTP_409_CONFLICT, "this exam does not record that")
+        # Not recorded by this exam, so nothing is stored -- but this is not an error for
+        # the batch it arrived in. Refusing the whole request would throw away every other
+        # event in it, and the page reads a refusal as "the exam has stopped taking events"
+        # and stops reporting for good, which would leave the rest of the sitting with no
+        # activity record at all.
+        return False
     kept: dict[str, Any] = {}
     for f in fields:
         v = details.get(f)
         if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 86_400_000:
             kept[f] = v
     if "position" in fields and not 0 <= kept.get("position", -1) < len(es.served or []):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown question")
+        log.warning("exam event %r names a question this paper does not have", type_)
+        return False
     new = record_event(db, es, type_, kept, client_event_id=client_event_id, client_at=client_at)
     if new and type_ in WORTH_A_LOOK:
         notify(db, es)
@@ -557,6 +632,7 @@ WORTH_A_LOOK = frozenset(
         "room_disconnected",
         "looked_away",
         "face_not_seen",
+        "others_seen",
         "talking_started",
         "warning_strict",
         "warning_focus",

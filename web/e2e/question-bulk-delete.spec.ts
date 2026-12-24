@@ -20,13 +20,13 @@ async function signIn(page: Page) {
 }
 
 /** Questions made straight through the API, so the test is about deleting, not authoring. */
-async function addQuestions(page: Page, stems: string[]) {
+async function addQuestions(page: Page, stems: string[], topic = "Bulk delete test") {
   const me = await (await page.request.get("/api/auth/me")).json();
   const headers = { "x-csrf-token": me.csrf_token as string, origin: new URL(page.url()).origin };
   for (const stem of stems) {
     const r = await page.request.post("/api/questions", {
       headers,
-      data: { topic: "Bulk delete test", stem, options: ["a", "b"], correct_index: 0 },
+      data: { topic, stem, options: ["a", "b"], correct_index: 0 },
     });
     expect(r.ok(), await r.text()).toBeTruthy();
   }
@@ -73,4 +73,39 @@ test("one question can be picked out and deleted on its own", async ({ page }) =
   await page.getByRole("button", { name: /Delete 1 selected/ }).click();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page.getByRole("status")).toBeVisible();
+});
+
+test("a tick the topic filter is hiding is not deleted with the ones on screen", async ({ page }) => {
+  // Found in review: the request carried every ticked id, while every count the user was
+  // shown came from the questions the topic filter was letting through. Ticking under one
+  // topic and then deleting under another silently deleted the first lot as well, for good.
+  await signIn(page);
+  // The question that survives is deliberately left in the bank, so each run needs its own
+  // stems or the next one finds two of them.
+  const run = Date.now().toString(36);
+  const hidden = `Hidden by the filter ${run}?`;
+  const going = `On screen, to go ${run}?`;
+  await addQuestions(page, [hidden], "Bulk delete A");
+  await addQuestions(page, [going], "Bulk delete B");
+  await openBank(page);
+
+  const topics = page.getByRole("combobox").first();
+  await topics.selectOption("Bulk delete A");
+  await page.getByRole("checkbox", { name: `Select: ${hidden}` }).check();
+
+  // Switch topic: the tick above is now off screen and out of the count.
+  await topics.selectOption("Bulk delete B");
+  await page.getByRole("checkbox", { name: `Select: ${going}` }).check();
+  await expect(page.getByRole("button", { name: "Delete 1 selected" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Delete 1 selected" }).click();
+  await expect(page.getByRole("heading", { name: "Delete 1 question?" })).toBeVisible();
+  await page.getByRole("button", { name: /^Delete/ }).last().click();
+  await expect(page.getByRole("status")).toContainText("1 question was deleted");
+
+  // The one it said it would delete is gone; the one it never mentioned is still there.
+  await topics.selectOption("Bulk delete A");
+  await expect(page.getByText(hidden)).toBeVisible();
+  await topics.selectOption("Bulk delete B");
+  await expect(page.getByText(going)).toHaveCount(0);
 });

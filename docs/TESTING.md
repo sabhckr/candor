@@ -72,6 +72,31 @@ assertion about the activity record fails. Production does not double-invoke eff
 web server must also be on the port the API allows as an origin (3100 by default), or
 every staff request is refused with "origin not allowed".
 
+**`CANDOR_API_ORIGIN` is read when the web app is built, not when it starts.** It is baked
+into `.next/routes-manifest.json` by the rewrite in `web/next.config.ts`, so give it to the
+build and not only to `next start`:
+
+```bash
+cd web && CANDOR_API_ORIGIN=http://127.0.0.1:8100 npm run build
+CANDOR_API_ORIGIN=http://127.0.0.1:8100 npx next start -p 3100
+# check what the build actually points at:
+grep -o 'http://127.0.0.1:[0-9]*' .next/routes-manifest.json | sort -u
+```
+
+A plain `npm run build` silently repoints the proxy at the default (port 8000), and every
+staff request then fails with "Something went wrong on our side" at sign-in. Any later
+build, including the one in the checks above, overwrites the manifest, so rebuild with the
+variable before running the specs again.
+
+**Keep the LiveKit settings out of `backend/.env`.** Several backend tests check what the
+API does on a machine with no media server, and they read `.env` like the app does, so a
+real `CANDOR_LIVEKIT_*` in it makes them fail. Put them in `backend/.env.e2e` (gitignored)
+and source it only for the server and the specs:
+
+```bash
+cd backend && set -a && . ./.env && . ./.env.e2e && set +a && .venv/bin/uvicorn app.main:app --port 8100
+```
+
 Chrome runs with `--use-fake-device-for-media-stream`, so the device check exercises the
 real `getUserMedia`, canvas luminance, freeze detection and WebAudio level code against a
 synthetic camera and tone. It covers HR scheduling and invitation, the candidate's
@@ -125,7 +150,9 @@ Listed here so they are not forgotten or assumed. See [DECISIONS.md](DECISIONS.m
 server: each candidate publishes camera, microphone and screen; the test asks the media
 server what each may do (publish only, no names, examiner hidden); the examiner sees every
 tile play, opens one with sound and goes back to all; one candidate leaves full screen and
-returns in time, one does not and is ended, asks for a new sitting, and HR gives one.
+is shown a strict warning that never ends the sitting however long they stay out, and the
+examiner's board counts it; another hides the page, is ended by the 10-second return rule,
+asks for a new sitting, and HR gives one.
 
 ```bash
 livekit-server --dev --bind 127.0.0.1 --keys "APIe2e: <a secret of 32+ characters>"
@@ -151,6 +178,15 @@ with the absences in bold.
 that looks at the screen and then down, and checks that nothing is noted at first, the look
 down is noted, the live board warns, the exam carries on and only the face model is
 downloaded. It proves the chain, not accuracy on people. Passed on 23 Dec 2026.
+
+`e2e/exam-strict-rules.spec.ts` needs the same stack. It takes the strict rules one at a
+time in one sitting: choosing an answer moves on by itself; a paste, a copy and the
+right-click menu in a written answer are refused, the candidate is told why, repeated
+attempts are counted into one event on the record, and what was typed is still saved; a
+second drawn person in the camera covers the questions with a warning that cannot be
+clicked past, reaches the record, and uncovers them once they are gone; a question with its
+own time counts down, closes when the time is up, moves the exam on, is recorded once, and
+cannot be answered or restarted by going back to read it. Passed on 24 Dec 2026.
 
 ## Written-answer questions
 

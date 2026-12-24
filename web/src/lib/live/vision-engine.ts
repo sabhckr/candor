@@ -263,10 +263,11 @@ export class VisionEngine {
     wasmBase: string,
     moduleWorker: boolean,
     faceOnly = false,
-    /** Also watch for other people and for objects that do not belong in front of someone
-     * sitting an exam. Separate from `faceOnly`, which is about hands and pose: an exam
-     * wants neither of those but does want to know who and what else is there. */
-    watchOthers = !faceOnly,
+    /** Also look for objects that do not belong in front of someone sitting an exam, and
+     * count other faces even when only the face model is loaded. Off unless asked for: the
+     * object model is another 7 MB to download and more work every second, and only an exam
+     * has a reason to want it. */
+    watchOthers = false,
   ) {
     // Classic workers load MediaPipe's WASM glue with importScripts; module workers need
     // its ES-module build.
@@ -310,12 +311,17 @@ export class VisionEngine {
       );
     }
     if (this.face) {
-      if (watchOthers) this.people = await load("people", (d) =>
+      // Counting other faces follows `faceOnly`, as it always has: an interview counts them
+      // and an exam did not until it was asked to watch for other people, which it does by
+      // asking for `watchOthers`.
+      if (!faceOnly || watchOthers) this.people = await load("people", (d) =>
         vision.FaceLandmarker.createFromOptions(fileset, {
           baseOptions: base(MODELS.face, d), runningMode: "IMAGE", numFaces: 3,
           outputFaceBlendshapes: false, outputFacialTransformationMatrixes: false,
         }),
       );
+      // Looking for objects is only ever asked for, never assumed: it is another model to
+      // download and more work every second, and only an exam has a reason to want it.
       if (watchOthers) {
         this.objects = await load("people", (d) =>
           vision.ObjectDetector.createFromOptions(fileset, {
@@ -976,7 +982,6 @@ export class VisionEngine {
     this.objects?.close();
     this.hands?.close();
     this.pose?.close();
-    this.objects?.close();
     this.objects = null;
     this.face = this.people = this.hands = this.pose = null;
   }

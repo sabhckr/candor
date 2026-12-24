@@ -203,3 +203,49 @@ def test_the_delete_is_written_to_the_audit_record(hr, db):
     assert _delete(hr, [one]).json()["deleted"] == 1
     kinds = [e.action for e in db.scalars(select(AuditEvent).order_by(AuditEvent.id))]
     assert "question.deleted" in kinds
+
+
+# ------------------------------------------- found in review: a sitting starting at once
+
+
+def test_a_question_is_archived_before_anything_is_deleted(hr, db):
+    """Archiving comes first and is committed before the delete is decided.
+
+    An exam that draws by topic only ever draws un-archived questions, so once the archive
+    is committed no sitting that has not already started can be served any of these. Without
+    that order, a sitting starting at the same moment could write a `served` list pointing
+    at a version this call had just decided nothing pointed at, and every later read of that
+    sitting -- the paper, the board, its report -- would fail on a version that is gone.
+    """
+    kept = _ask(hr, "Stays in the bank")
+    going = _ask(hr, "On its way out")
+
+    from app.services import exams as svc
+
+    org_id = db.scalars(select(Question.org_id).where(Question.id == uuid.UUID(going))).one()
+    seen: list[set[str]] = []
+    real = svc.versions_in_use
+
+    def spy(db_: Any, org: uuid.UUID, ids: set[uuid.UUID]) -> set[uuid.UUID]:
+        # What a sitting starting right now would be able to draw, read in its own
+        # transaction, at the moment the delete decides what is safe to remove.
+        drawable = {
+            str(q_id)
+            for q_id in db.scalars(
+                select(Question.id).where(Question.org_id == org, Question.archived_at.is_(None))
+            )
+        }
+        seen.append(drawable)
+        return real(db_, org, ids)
+
+    svc.versions_in_use = spy  # type: ignore[assignment]
+    try:
+        assert _delete(hr, [going]).status_code == 200
+    finally:
+        svc.versions_in_use = real  # type: ignore[assignment]
+
+    assert seen, "the check ran"
+    assert going not in seen[0], "it could no longer be drawn when the check ran"
+    assert kept in seen[0], "and the rest of the bank was untouched"
+    assert [q["stem"] for q in _bank(hr)] == ["Stays in the bank"]
+    assert org_id is not None

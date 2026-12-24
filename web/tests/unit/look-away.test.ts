@@ -115,3 +115,12 @@ test("the switch turns on the live room it needs, and goes off with it", () => {
   assert.equal(switchSafeguard(on, "group_room", false).look_away, false);
   assert.equal(switchSafeguard(on, "screen_share", false).look_away, false);
 });
+
+test("leaning back with the eyes still on the screen is not a look away", () => {
+  // Found in review: the head-only backstop was widened for down and sideways but still
+  // used the tight upward limit, so a 15-degree head tilt back counted even though the
+  // eyes were measured and centred. The eyes decide; the head is only a backstop.
+  assert.deepEqual(types(run([{ pitch: 7, gaze: [0, -8] }, 30])), []);
+  // Far enough back that the eyes are no longer measured properly, it still counts.
+  assert.deepEqual(types(run([{ pitch: 22, gaze: [0, -8] }, 6])), ["looked_away"]);
+});

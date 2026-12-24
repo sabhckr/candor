@@ -80,3 +80,35 @@ def test_the_agreement_does_not_claim_what_a_browser_cannot_do():
     assert "cannot stop screenshots" in text
     assert "never asks for your email password" in text
     assert "no automatic face matching" in text
+
+
+# ------------------------------------- found in review: labels that said the wrong thing
+
+
+class _Ev:
+    """Just enough of a SessionEvent for `label`."""
+
+    def __init__(self, type: str, **details: object) -> None:
+        self.type = type
+        self.details = details
+
+
+def test_a_questions_time_running_out_is_said_once():
+    """`_q` already writes "question 3", so a template must not add the word again."""
+    said = exam_labels.label(_Ev("question_time_up", position=2))
+    assert said == "Time ran out on question 3"
+    assert "question question" not in said
+
+
+def test_leaving_full_screen_is_not_recorded_as_a_countdown():
+    """Leaving full screen warns and the exam carries on; `mark_away` writes `grace_s: 0`
+    for it. The record must not tell an examiner a countdown started, because none did."""
+    said = exam_labels.label(_Ev("left_exam", reason="fullscreen", grace_s=0))
+    assert "countdown" not in said
+    assert "left full screen" in said.lower()
+    assert "carried on" in said
+
+
+def test_an_absence_that_can_end_the_sitting_still_says_so():
+    said = exam_labels.label(_Ev("left_exam", reason="hidden", grace_s=10))
+    assert "10-second countdown started" in said

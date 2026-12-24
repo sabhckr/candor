@@ -168,8 +168,8 @@ def delete_questions(
     reply says which happened to how many, and returns the ones that were archived.
     """
     deleted, archived = svc.delete_questions(db, ctx.user.org_id, body.ids)
-    for q in deleted:
-        _audit(db, ctx, "question.deleted", "question", q.id, topic=q.topic)
+    for gone in deleted:
+        _audit(db, ctx, "question.deleted", "question", gone.id, topic=gone.topic)
     for q in archived:
         _audit(db, ctx, "question.archived", "question", q.id)
     if deleted or archived:

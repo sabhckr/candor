@@ -76,6 +76,12 @@ export function monitoringSummary(p: ExamPortal): string[] {
  * like waiting. */
 const ADVANCE_MS = 450;
 
+/** Whether a written answer is over the word limit its question sets, counted the way the
+ * server counts it. A question with no limit is never over. */
+function overLimit(q: Question | undefined, text: string): boolean {
+  return q?.max_words != null && countWords(text) > q.max_words;
+}
+
 /** Start the clock on one question, if it has a time of its own and has not started yet.
  * Opening a question again never gives more time. */
 function startedOn(
@@ -138,6 +144,8 @@ export function ExamRoom({
   const [others, setOthers] = useState<OthersView>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const advance = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Questions whose own time has already been reported as up and acted on.
+  const timedOut = useRef<Set<number>>(new Set());
   // How many examiners are watching the shared screen right now. Shown to the candidate
   // for as long as anyone is, and each watch is in the audit log.
   const [watchers, setWatchers] = useState(0);
@@ -634,13 +642,19 @@ export function ExamRoom({
       // Without this, a written answer typed in the last moment before a reload is lost,
       // and the candidate is not even warned, because it never reached the queue.
       typing.flush();
-      if (queue.pending > 0) e.preventDefault();
+      if (queue.pending > 0) {
+        queue.sendPendingNow();
+        e.preventDefault();
+      }
     };
     window.addEventListener("beforeunload", beforeUnload);
 
     stopAll.current = () => {
-      // Anything still being typed goes now, for the same reason as in `beforeUnload`.
+      // Anything still being typed goes now, for the same reason as in `beforeUnload`, and
+      // then everything queued is actually sent: `queue.dispose()` below empties the queue,
+      // so a save that `flush` was holding back would otherwise be thrown away unsent.
       typing.flush();
+      queue.sendPendingNow();
       // The page is going away while the exam still runs (not by Submit or the server
       // ending it): under the return rule this is leaving the exam, so the server is told
       // at once and its countdown starts, as when the tab is hidden.
@@ -698,7 +712,13 @@ export function ExamRoom({
   useEffect(
     () => () => {
       if (advance.current) clearTimeout(advance.current);
-      if (noticeTimer.current) clearTimeout(noticeTimer.current);
+      if (noticeTimer.current) {
+        // Clearing the timer without this would leave the notice up for the rest of the
+        // exam, because nothing else takes it down.
+        clearTimeout(noticeTimer.current);
+        noticeTimer.current = null;
+        setBlockedNotice(false);
+      }
     },
     [index],
   );
@@ -715,6 +735,12 @@ export function ExamRoom({
       reporter.report("first_interaction", { position: at });
     }
     setWritten((w) => ({ ...w, [at]: text }));
+    // An answer over the word limit is refused by the server, and a refused save stops the
+    // queue as though the exam had stopped taking answers, which would then hide a
+    // genuinely unsaved answer from the check in `submit`. So nothing is sent while it is
+    // over: the candidate is told under the box, and Submit will not go until it is back
+    // inside the limit. What is already saved is the last version that was.
+    if (overLimit(questions[at], text)) return;
     typing.push(() => queue.setText(at, text.trim() === "" ? null : text));
   }
 
@@ -723,10 +749,16 @@ export function ExamRoom({
   const questionLeftMs = dueAt === undefined ? null : Math.max(0, dueAt - nowMs);
   const questionClosed = questionLeftMs === 0;
 
-  // Its time is up: the question is closed and the exam moves on by itself. The last
+  // Its time is up: the question is closed and the exam moves on by itself, once. The last
   // question stays put, so the candidate can still read it and submit.
+  //
+  // Only the first time for each question. Without that, coming back to read a question
+  // whose time has gone would report it as running out again and push the candidate
+  // forward again after `ADVANCE_MS`, so an expired question could never be re-read and
+  // the record would show the same question running out several times over.
   useEffect(() => {
-    if (!questionClosed || paused) return;
+    if (!questionClosed || paused || timedOut.current.has(index)) return;
+    timedOut.current.add(index);
     reporter.report("question_time_up", { position: index });
     if (index < questions.length - 1) {
       const id = setTimeout(() => {
@@ -750,7 +782,11 @@ export function ExamRoom({
    * is read; the attempt is counted and the candidate is told why nothing happened. */
   function blockClipboard(e: ReactSyntheticEvent, type: string) {
     e.preventDefault();
-    reporter.count(type);
+    // Blocked whatever the exam records: a written answer is typed, full stop. Counted only
+    // where the exam says it records blocked copying, because the agreement the candidate
+    // read is what decides whether an attempt is kept, and an event this exam does not
+    // record is not stored anyway.
+    if (g.copy_block) reporter.count(type);
     setBlockedNotice(true);
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => setBlockedNotice(false), 4000);
@@ -804,6 +840,17 @@ export function ExamRoom({
     setBusy(true);
     setError("");
     try {
+      // An answer over its word limit was never saved, so handing in now would quietly
+      // submit the last version that was inside the limit instead of what is on screen.
+      if (tooLong.length > 0) {
+        setError(
+          `Shorten your answer to question ${tooLong.join(", ")} to within its word limit before you submit. ` +
+            "An answer over the limit has not been saved.",
+        );
+        setBusy(false);
+        setConfirming(false);
+        return;
+      }
       // Every answer must reach the server before handing in, including a line still being
       // typed and one on its way or waiting to retry after a network blip.
       typing.flush();
@@ -830,6 +877,10 @@ export function ExamRoom({
   const isAnswered = (x: Question) =>
     x.kind === "written" ? (written[x.position] ?? "").trim() !== "" : answers[x.position] != null;
   const unanswered = questions.filter((x) => !isAnswered(x)).map((x) => x.position + 1);
+  // Written answers that are over their word limit, so they have not been saved.
+  const tooLong = questions
+    .filter((x) => x.kind === "written" && overLimit(x, written[x.position] ?? ""))
+    .map((x) => x.position + 1);
   const saveState = queue.state();
   void saveTick;
   const low = remaining <= 5 * 60_000;
@@ -917,6 +968,13 @@ export function ExamRoom({
                 {questionLeftMs !== null && (
                   <p
                     role="timer"
+                    // A timer is not named by its own text, so it is named here, as the
+                    // exam's own clock is, or a screen reader announces an unnamed timer.
+                    aria-label={
+                      questionClosed
+                        ? "Time up for this question"
+                        : `${formatRemaining(questionLeftMs)} left on this question`
+                    }
                     aria-live={questionLeftMs <= 10_000 ? "assertive" : "off"}
                     className={cx(
                       "shrink-0 rounded-lg px-2.5 py-1 text-sm font-medium tabular-nums",
@@ -969,8 +1027,11 @@ export function ExamRoom({
                 {q.options.map((o, i) => {
                   const on = answers[index] === i;
                   return (
-                    <label key={i} className={cx("flex cursor-pointer items-start gap-3 rounded-xl border p-3", on ? "border-accent bg-accent-soft/50" : "border-line hover:bg-sunken/50")}>
-                      <input type="radio" name={`q-${index}`} className="mt-1 accent-[var(--color-accent)]" checked={on} onChange={() => choose(i)} onClick={() => on && choose(i)} />
+                    <label key={i} className={cx("flex items-start gap-3 rounded-xl border p-3", paused || questionClosed ? "cursor-not-allowed opacity-60" : "cursor-pointer", on ? "border-accent bg-accent-soft/50" : "border-line hover:bg-sunken/50")}>
+                      {/* Answering stops when the question's own time is up, as it does for
+                          a written answer: `choose` refuses it either way, and this says so
+                          rather than leaving options that look answerable. */}
+                      <input type="radio" name={`q-${index}`} className="mt-1 accent-[var(--color-accent)]" checked={on} disabled={paused || questionClosed} onChange={() => choose(i)} onClick={() => on && choose(i)} />
                       <span className="whitespace-pre-wrap">{o}</span>
                     </label>
                   );

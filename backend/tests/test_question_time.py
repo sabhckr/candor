@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from app.core.db import utcnow
 from app.models import ExamSession, SessionEvent
-from app.services import exam_runtime
+from app.services import exam_labels, exam_runtime
 from tests.conftest import Staff
 from tests.exam_helpers import Sitter, add_candidate, invite, make_exam, put
 
@@ -163,3 +163,143 @@ def test_the_server_decides_the_limit_not_the_page(hr, app_client, db):
     es = _sitting(db)
     assert exam_runtime.question_time_up(db, es, 0) is True
     assert exam_runtime.question_time_up(db, es, 1) is False
+
+
+# ------------------------------------------------- found in review: pauses and the clock
+
+
+def _paused_for(db: Any, seconds: int, ago: int = 0) -> None:
+    """Pretend the sitting was paused for `seconds` and started again `ago` seconds back.
+
+    A real pause and resume go through `exam_runtime`, but nothing here can wait for real
+    time to pass, so the pair of events the clock reads is written directly, carrying the
+    same `clock_stopped_ms` that `resume` credits to the sitting's own deadline.
+    """
+    es = _sitting(db)
+    ms = seconds * 1000
+    db.add(
+        SessionEvent(
+            session_id=es.id,
+            type="screen_share_resumed",
+            at=utcnow() - timedelta(seconds=ago),
+            details={"paused_ms": ms, "clock_stopped_ms": ms},
+            client_event_id=uuid.uuid4().hex,
+        )
+    )
+    db.commit()
+
+
+def test_a_pause_gives_back_the_time_it_took_from_the_question(hr, app_client, db):
+    """A pause nobody chose must not eat the open question's time.
+
+    Stopping a shared screen pauses the sitting from the candidate's own browser, and
+    `resume` credits that time back to the sitting's deadline. The question's own clock has
+    to move by the same amount, or a pause of any length silently finishes whichever
+    question was open.
+    """
+    _exam, s = _running(hr, app_client.app, seconds=TIMED)
+    # Opened 200 seconds ago, of which only the first 10 were spent on it: the sitting was
+    # then paused for 190 and has only just started again. On wall-clock time alone its
+    # 30 seconds would be long gone; on the exam's own clock only 10 of them were used.
+    _opened_seconds_ago(db, 0, 200)
+    es = _sitting(db)
+    assert exam_runtime.question_time_up(db, es, 0) is True, "without the pause, it is over"
+
+    _paused_for(db, 190)
+    db.refresh(es)
+    assert exam_runtime.question_time_up(db, es, 0) is False
+    left = s.get("/api/candidate/exam/paper").json()["question_time_left_ms"]["0"]
+    assert 0 < left <= TIMED * 1000, "the paper says the unused part is still there"
+    assert s.answer(0, 1).status_code == 204, "and the answer is taken"
+
+
+def test_a_pause_before_a_question_was_opened_gives_it_nothing(hr, app_client, db):
+    """Only a pause that ended after the question was opened counts. An earlier pause took
+    none of this question's time, so it must not hand any back."""
+    _exam, s = _running(hr, app_client.app, seconds=TIMED)
+    _paused_for(db, 600, ago=300)
+    _opened_seconds_ago(db, 0, TIMED + 60)
+    es = _sitting(db)
+    assert exam_runtime.question_time_up(db, es, 0) is True
+    r = s.answer(0, 1)
+    assert r.status_code == 409
+    assert "time for this question has run out" in r.json()["detail"]
+
+
+# ------------------- found in review: one unrecorded event must not kill the record
+
+
+def test_an_event_this_exam_does_not_record_leaves_the_rest_of_the_batch_alone(hr, app_client, db):
+    """A batch is a list of independent events, so one the exam does not record is skipped.
+
+    Refusing the whole request would throw away every other event in it, and the page reads
+    a refusal as "the exam has stopped taking events" and stops reporting for good -- which
+    would leave the rest of the sitting with no activity record at all. A written answer's
+    paste block holds whatever the exam records, so this batch is exactly what a sitting
+    with written questions and no copy-blocking sends.
+    """
+    _exam, s = _running(hr, app_client.app)
+    r = s.post(
+        "/api/candidate/exam/events",
+        {
+            "events": [
+                {"type": "paste_blocked", "event_id": uuid.uuid4().hex, "details": {"count": 1}},
+                {
+                    "type": "question_opened",
+                    "event_id": uuid.uuid4().hex,
+                    "details": {"position": 1},
+                },
+            ]
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["stored"] == 1, "the one it does not record is skipped, the other is kept"
+    es = _sitting(db)
+    kinds = [
+        e.type for e in db.scalars(select(SessionEvent).where(SessionEvent.session_id == es.id))
+    ]
+    assert "question_opened" in kinds
+    assert "paste_blocked" not in kinds, "and nothing undisclosed is stored"
+    # The sitting still takes events afterwards.
+    assert s.event("question_opened", position=2).status_code == 200
+
+
+def test_an_event_no_build_knows_leaves_the_rest_of_the_batch_alone(hr, app_client, db):
+    """Same reason: a page older or newer than the API must not blind the sitting."""
+    _exam, s = _running(hr, app_client.app)
+    r = s.post(
+        "/api/candidate/exam/events",
+        {
+            "events": [
+                {"type": "something_later", "event_id": uuid.uuid4().hex, "details": {}},
+                {
+                    "type": "question_opened",
+                    "event_id": uuid.uuid4().hex,
+                    "details": {"position": 1},
+                },
+            ]
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["stored"] == 1
+
+
+def test_a_question_running_out_of_time_reaches_the_record(hr, app_client, db):
+    """The page reports this the moment it closes a question and moves on. While the API did
+    not know it, the first question to run out took the whole activity record with it."""
+    _exam, s = _running(hr, app_client.app, seconds=30)
+    assert _open(s, 0).json() == {"stored": 1}
+    assert s.event("question_time_up", position=0).json() == {"stored": 1}
+    es = _sitting(db)
+    labels = [
+        exam_labels.label(e)
+        for e in db.scalars(
+            select(SessionEvent).where(
+                SessionEvent.session_id == es.id, SessionEvent.type == "question_time_up"
+            )
+        )
+    ]
+    assert labels == ["Time ran out on question 1"]
+    # A position this paper does not have is not stored, and does not cost the batch.
+    assert s.event("question_time_up", position=99).json() == {"stored": 0}
+    assert s.event("question_opened", position=1).json() == {"stored": 1}

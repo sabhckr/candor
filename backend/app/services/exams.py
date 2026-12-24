@@ -6,6 +6,7 @@ import csv
 import io
 import uuid
 from collections import Counter
+from dataclasses import dataclass
 
 from fastapi import HTTPException, status
 from pydantic import ValidationError
@@ -40,7 +41,7 @@ from app.schemas.exams import (
 # ------------------------------------------------------------------ questions
 
 
-def versions_in_use(db: Session, version_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+def versions_in_use(db: Session, org_id: uuid.UUID, version_ids: set[uuid.UUID]) -> set[uuid.UUID]:
     """Which of these question versions something still points at: pinned to an exam, or
     served to a candidate in a sitting. A version in use can never be deleted."""
     if not version_ids:
@@ -55,8 +56,15 @@ def versions_in_use(db: Session, version_ids: set[uuid.UUID]) -> set[uuid.UUID]:
     # `served` is a JSON list of what each sitting was actually asked, which is the only
     # record for an exam that draws its questions by topic rather than pinning them. There
     # is no portable way to look inside it in SQL, so the lists are read and compared here.
+    # Only this org's sittings: another org's can hold none of its questions, and reading
+    # every sitting ever taken would be a full scan of the table on every delete.
     wanted = {str(v) for v in version_ids}
-    for served in db.scalars(select(ExamSession.served)):
+    sittings = db.scalars(
+        select(ExamSession.served)
+        .join(Exam, Exam.id == ExamSession.exam_id)
+        .where(Exam.org_id == org_id)
+    )
+    for served in sittings:
         for item in served or []:
             got = item.get("version_id")
             if got in wanted:
@@ -64,9 +72,18 @@ def versions_in_use(db: Session, version_ids: set[uuid.UUID]) -> set[uuid.UUID]:
     return used
 
 
+@dataclass(frozen=True)
+class DeletedQuestion:
+    """A question that is gone. Its row no longer exists, so what the audit log needs is
+    read off it while it still does."""
+
+    id: uuid.UUID
+    topic: str
+
+
 def delete_questions(
     db: Session, org_id: uuid.UUID, question_ids: list[uuid.UUID]
-) -> tuple[list[Question], list[Question]]:
+) -> tuple[list[DeletedQuestion], list[Question]]:
     """Take questions out of the bank, and say which were deleted and which were archived.
 
     A question nobody has sat is deleted outright, versions and all: nothing points at it,
@@ -82,19 +99,34 @@ def delete_questions(
     if not questions:
         return [], []
     mine = {q.id for q in questions}
+
+    # Archive every one of them first, and commit that, before deciding what can be deleted
+    # outright. An exam that draws its questions by topic only ever draws un-archived ones
+    # (`exam_runtime._draw`), so once this is committed no sitting that has not already
+    # started can be served any of these questions. Without it, a sitting starting at the
+    # same moment as this delete could write a `served` list pointing at a version that the
+    # check below had already decided nothing pointed at, and every later read of that
+    # sitting -- the candidate's paper, the board, its report -- would fail on a version
+    # that is no longer there.
+    now = utcnow()
+    for q in questions:
+        if q.archived_at is None:
+            q.archived_at = now
+            q.updated_at = now
+    db.commit()
+
     versions = list(
         db.scalars(select(QuestionVersion).where(QuestionVersion.question_id.in_(mine)))
     )
-    used_versions = versions_in_use(db, {v.id for v in versions})
+    used_versions = versions_in_use(db, org_id, {v.id for v in versions})
     used_questions = {v.question_id for v in versions if v.id in used_versions}
 
-    deleted = [q for q in questions if q.id not in used_questions]
+    # Read off what the audit log needs before the rows go, and hand back plain values:
+    # after the delete there is nothing left for the ORM to read these from.
+    deleted = [
+        DeletedQuestion(id=q.id, topic=q.topic) for q in questions if q.id not in used_questions
+    ]
     archived = [q for q in questions if q.id in used_questions]
-
-    for q in archived:
-        if q.archived_at is None:
-            q.archived_at = utcnow()
-            q.updated_at = utcnow()
 
     if deleted:
         gone = {q.id for q in deleted}

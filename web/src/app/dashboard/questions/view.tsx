@@ -64,12 +64,15 @@ export function QuestionBankPage() {
     setError("");
     setDeleting(true);
     try {
+      // `chosen`, not `selected`: a tick on a question the topic filter is hiding is not
+      // on screen and is not in the count the dialog just showed, so it is not deleted.
       const r = await api<DeleteResult>("/api/questions/delete", {
         method: "POST",
-        body: { ids: [...selected] },
+        body: { ids: chosen.map((q) => q.id) },
       });
       setConfirming(false);
-      setSelected(new Set());
+      const went = new Set(chosen.map((q) => q.id));
+      setSelected((was) => new Set([...was].filter((id) => !went.has(id))));
       setDone(summarise(r));
       load();
     } catch (e) {
