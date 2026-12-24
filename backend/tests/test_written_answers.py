@@ -163,8 +163,7 @@ def test_the_csv_imports_both_kinds_together(hr, db):
 
 def test_a_written_row_with_a_correct_option_is_refused(hr):
     content = (
-        "topic,kind,stem,option_1,option_2,correct\n"
-        "PHP,written,Explain prepared statements.,,,2"
+        "topic,kind,stem,option_1,option_2,correct\nPHP,written,Explain prepared statements.,,,2"
     )
     r = hr.post("/api/questions/import", {"content": content}).json()
     assert r["invalid"] == 1
@@ -253,9 +252,7 @@ def test_a_question_with_a_word_limit_refuses_a_longer_answer(hr, app_client):
     assert s.write(0, " ".join(f"word{i}" for i in range(10))).status_code == 204
 
 
-def test_the_activity_record_keeps_the_length_of_an_answer_and_never_its_words(
-    hr, app_client, db
-):
+def test_the_activity_record_keeps_the_length_of_an_answer_and_never_its_words(hr, app_client, db):
     s, _exam = ready(hr, app_client, n=0, written=1)
     s.start()
     secret = "Prepared statements separate the query from its data."
@@ -361,9 +358,12 @@ def test_more_marks_than_the_question_is_worth_are_refused(hr, app_client):
     r = hr.post(f"/api/exam-sittings/{sid}/answer-mark", {"position": at, "awarded_marks": 6})
     assert r.status_code == 422
     assert "worth 5 marks" in r.text
-    assert hr.post(
-        f"/api/exam-sittings/{sid}/answer-mark", {"position": at, "awarded_marks": -1}
-    ).status_code == 422
+    assert (
+        hr.post(
+            f"/api/exam-sittings/{sid}/answer-mark", {"position": at, "awarded_marks": -1}
+        ).status_code
+        == 422
+    )
 
 
 def test_a_choice_question_cannot_be_marked_by_hand(hr, app_client):
@@ -373,9 +373,12 @@ def test_a_choice_question_cannot_be_marked_by_hand(hr, app_client):
     r = hr.post(f"/api/exam-sittings/{sid}/answer-mark", {"position": at, "awarded_marks": 1})
     assert r.status_code == 422
     assert "marked by the server" in r.text
-    assert hr.post(
-        f"/api/exam-sittings/{sid}/answer-mark", {"position": 99, "awarded_marks": 1}
-    ).status_code == 422
+    assert (
+        hr.post(
+            f"/api/exam-sittings/{sid}/answer-mark", {"position": 99, "awarded_marks": 1}
+        ).status_code
+        == 422
+    )
 
 
 def test_an_unfinished_sitting_has_nothing_to_mark_yet(hr, app_client):
@@ -421,9 +424,7 @@ def test_another_organisation_cannot_mark_a_sitting(app_client, hr, db):
     make_user(db, other, "hr@globex.example", Role.HR_MANAGER)
     app_client.cookies.clear()
     rival = Staff(app_client, "hr@globex.example")
-    r = rival.post(
-        f"/api/exam-sittings/{sid}/answer-mark", {"position": at, "awarded_marks": 5}
-    )
+    r = rival.post(f"/api/exam-sittings/{sid}/answer-mark", {"position": at, "awarded_marks": 5})
     assert r.status_code == 404
 
 

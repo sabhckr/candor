@@ -401,9 +401,7 @@ def save_answer(
     ):
         return
     if current is None:
-        db.add(
-            ExamAnswer(session_id=es.id, position=position, option_index=option, text=text)
-        )
+        db.add(ExamAnswer(session_id=es.id, position=position, option_index=option, text=text))
     elif written:
         if current.text != text:
             current.text = text
