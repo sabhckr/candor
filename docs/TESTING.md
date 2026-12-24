@@ -145,6 +145,16 @@ that looks at the screen and then down, and checks that nothing is noted at firs
 down is noted, the live board warns, the exam carries on and only the face model is
 downloaded. It proves the chain, not accuracy on people. Passed on 23 Dec 2026.
 
+## Written-answer questions
+
+`tests/test_written_answers.py` (33 tests) covers the question bank, the CSV, the
+candidate's paper and marking, on SQLite and PostgreSQL. `tests/unit/written-answers.test.ts`
+covers the save queue carrying text and the typing hold.
+
+**Not yet run in a browser.** The written answer box, its word count and the marking panel
+have not been opened in Chrome. `e2e/exam-written.spec.ts` is written for it and has **not
+been run**; run it and fix it before relying on it, the same caveat as `exam.spec.ts`.
+
 ## Written exams: what has not been run
 
 `e2e/exam.spec.ts` (the candidate journey in a browser, including "nothing sent before

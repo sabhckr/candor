@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any
 
 from app.core.config import get_settings
+from app.models.enums import QuestionKind
 from app.schemas.exams import ReportOut, SittingRowOut
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -60,10 +61,20 @@ def _summary(rep: ReportOut) -> list[tuple[str, str]]:
         timing: dict[str, Any] = res.get("timing") or {}  # type: ignore[assignment]
         longest = timing.get("longest") or {}
         early = timing.get("finished_early_ms")
+        awaiting: int = res.get("awaiting_marking") or 0  # type: ignore[assignment]
         out += [
             ("Marks", f"{res['marks']} of {res['total_marks']}"),
             ("Percentage", f"{res['percent']}%"),
             ("Pass mark", f"{rep.pass_mark_percent}% ({res['pass_label']})"),
+        ]
+        if awaiting:
+            out += [
+                (
+                    "Written answers still to mark",
+                    f"{awaiting} — the marks and percentage above cover the rest of the paper",
+                )
+            ]
+        out += [
             ("Correct", str(res["correct"])),
             ("Wrong", str(res["wrong"])),
             ("Unanswered", str(res["unanswered"])),
@@ -123,32 +134,52 @@ def report_xlsx(rep: ReportOut) -> bytes:
             "#",
             "Topic",
             "Question",
-            "Chosen",
+            "Answer",
             "Correct answer",
             "Result",
             "Marks",
+            "Awarded",
+            "Marked by",
             "Time open",
             "Changes",
         ]
     )
     for item in rep.questions:
-        chosen = item.options[item.chosen] if item.chosen is not None else ""
-        outcome = (
-            "unanswered"
-            if item.chosen is None
-            else "correct"
-            if item.chosen == item.correct
-            else "wrong"
-        )
+        written = item.kind is QuestionKind.WRITTEN
+        if written:
+            # A written answer is the text itself; nothing marks it but a person.
+            answer = item.written_answer or ""
+            correct_answer = ""
+            outcome = (
+                "unanswered"
+                if not item.written_answer
+                else "awaiting marking"
+                if item.awarded_marks is None
+                else "marked"
+            )
+            awarded: Any = "" if item.awarded_marks is None else item.awarded_marks
+        else:
+            answer = item.options[item.chosen] if item.chosen is not None else ""
+            correct_answer = item.options[item.correct] if item.correct is not None else ""
+            outcome = (
+                "unanswered"
+                if item.chosen is None
+                else "correct"
+                if item.chosen == item.correct
+                else "wrong"
+            )
+            awarded = ""
         q.append(
             [
                 item.position + 1,
                 _safe(item.topic),
                 _safe(item.stem),
-                _safe(chosen),
-                _safe(item.options[item.correct]),
+                _safe(answer),
+                _safe(correct_answer),
                 outcome,
                 item.marks,
+                awarded,
+                _safe(item.marked_by),
                 _ms(item.open_ms),
                 item.changes,
             ]
@@ -281,12 +312,36 @@ def report_pdf(rep: ReportOut) -> bytes:
                 ]
             )
         story.append(table(rows, [50 * mm, 22 * mm, 22 * mm, 26 * mm, 28 * mm, 22 * mm]))
+    written = [q for q in rep.questions if q.kind is QuestionKind.WRITTEN]
+    if written:
+        story += [Spacer(1, 5 * mm), para("Written answers", styles["Heading2"])]
+        for item in written:
+            awarded = (
+                "awaiting marking"
+                if item.awarded_marks is None
+                else f"{item.awarded_marks:g} of {item.marks}"
+                + (f", marked by {item.marked_by}" if item.marked_by else "")
+            )
+            story += [
+                para(f"{item.position + 1}. {item.stem}", styles["Heading4"]),
+                para(item.written_answer or "No answer written."),
+                para(f"Marks: {awarded}", small),
+            ]
+            if item.mark_note:
+                story.append(para(f"Marker's note: {item.mark_note}", small))
+            story.append(Spacer(1, 3 * mm))
     story += [Spacer(1, 5 * mm), para("Activity timeline", styles["Heading2"])]
     notable = [
         e
         for e in rep.events
         if e.type
-        not in ("answer_selected", "answer_changed", "question_opened", "first_interaction")
+        not in (
+            "answer_selected",
+            "answer_written",
+            "answer_changed",
+            "question_opened",
+            "first_interaction",
+        )
     ]
     rows = [["Time (server)", "Event"]] + [[_when(e.at), e.label] for e in notable]
     story.append(table(rows, [50 * mm, 120 * mm]))

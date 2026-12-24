@@ -12,6 +12,7 @@ import { canManageHiring, useStaffSession } from "@/lib/staff-session";
 interface Result {
   correct: number; wrong: number; unanswered: number; marks: number; minus_marks: number;
   total_marks: number; percent: number; above_pass_mark: boolean; pass_label: string;
+  awaiting_marking: number; written_total_marks: number;
   per_topic: { topic: string; correct: number; wrong: number; unanswered: number; marks: number; total: number; percent: number }[];
   timing: { average_open_ms: number | null; longest: { position: number; open_ms: number } | null; finished_early_ms: number | null; answers_changed: number };
 }
@@ -54,6 +55,8 @@ export function SittingReport() {
 
   const r = rep.row;
   const res = rep.result as unknown as Result | null;
+  const written = rep.questions.filter((q) => q.kind === "written");
+  const choice = rep.questions.filter((q) => q.kind !== "written");
   const events = showAll ? rep.events : rep.events.filter((e) => !["answer_selected", "answer_changed", "answer_cleared", "question_opened", "first_interaction"].includes(e.type));
 
   async function saveReview(e: FormEvent) {
@@ -101,7 +104,13 @@ export function SittingReport() {
             <h2 id="res-title" className="eyebrow">Overall result</h2>
             <p className="mt-2 font-display text-5xl">{res.percent}%</p>
             <p className="text-sm text-ink-2">{res.marks} of {res.total_marks} marks{res.minus_marks > 0 ? ` (${res.minus_marks} taken off for wrong answers)` : ""}</p>
-            <p className="mt-2"><Badge tone={res.above_pass_mark ? "ok" : "neutral"}>{res.pass_label} ({rep.pass_mark_percent}%)</Badge></p>
+            <p className="mt-2"><Badge tone={res.above_pass_mark ? "ok" : res.awaiting_marking > 0 ? "warn" : "neutral"}>{res.pass_label} ({rep.pass_mark_percent}%)</Badge></p>
+            {res.awaiting_marking > 0 && (
+              <p className="mt-2 text-sm text-warn">
+                {res.awaiting_marking} written {res.awaiting_marking === 1 ? "answer has" : "answers have"} not been
+                marked yet, so this total covers the rest of the paper only.
+              </p>
+            )}
             <p className="mt-2 text-xs text-muted">The pass mark is a label. It decides nothing.</p>
             <dl className="mt-4 grid grid-cols-3 gap-2 text-center text-sm">
               {([["Correct", res.correct], ["Wrong", res.wrong], ["Unanswered", res.unanswered]] as const).map(([k, v]) => (
@@ -209,11 +218,26 @@ export function SittingReport() {
         )}
       </section>
 
-      {rep.questions.length > 0 && (
+      {written.length > 0 && (
+        <section aria-labelledby="written-title" className="space-y-3">
+          <h2 id="written-title" className="font-display text-2xl">Written answers</h2>
+          <p className="text-sm text-ink-2">
+            Candor cannot mark a written answer. A person reads each one and awards its marks; until
+            every one is marked the result above is incomplete.
+          </p>
+          <ol className="space-y-2">
+            {written.map((q) => (
+              <WrittenAnswer key={q.position} q={q} sid={sid} canMark={canManageHiring(session)} onMarked={setRep} />
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {choice.length > 0 && (
         <section aria-labelledby="ans-title" className="space-y-3">
           <h2 id="ans-title" className="font-display text-2xl">Answers, as this candidate saw them</h2>
           <ol className="space-y-2">
-            {rep.questions.map((q) => (
+            {choice.map((q) => (
               <li key={q.position} className="card p-4 text-sm">
                 <p className="text-xs text-muted">Question {q.position + 1} · {q.topic} · {q.marks} marks · open {dur(q.open_ms)}{q.changes > 0 ? ` · answer changed ${q.changes}×` : ""}</p>
                 <p className="mt-1 whitespace-pre-wrap font-medium">{q.stem}</p>
@@ -250,5 +274,106 @@ export function SittingReport() {
         <Button type="submit">Save</Button>
       </form>
     </div>
+  );
+}
+
+
+type ReportQuestion = ExamReport["questions"][number];
+
+/** One written answer, with the mark scheme and the box a person awards marks in. Nothing
+ * here suggests a mark: the server never proposes one. */
+function WrittenAnswer({
+  q,
+  sid,
+  canMark,
+  onMarked,
+}: {
+  q: ReportQuestion;
+  sid: string;
+  canMark: boolean;
+  onMarked: (r: ExamReport) => void;
+}) {
+  const [marks, setMarks] = useState(q.awarded_marks === null ? "" : String(q.awarded_marks));
+  const [note, setNote] = useState(q.mark_note ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<ExamReport>(`/api/exam-sittings/${sid}/answer-mark`, {
+        method: "POST",
+        body: { position: q.position, awarded_marks: Number(marks), note },
+      });
+      onMarked(r);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save these marks");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <li className="card p-4 text-sm">
+      <p className="text-xs text-muted">
+        Question {q.position + 1} · {q.topic} · {q.marks} marks · open {dur(q.open_ms)}
+        {q.changes > 0 ? ` · answer changed ${q.changes}×` : ""}
+      </p>
+      <p className="mt-1 whitespace-pre-wrap font-medium">{q.stem}</p>
+      {q.written_answer ? (
+        <blockquote className="mt-3 whitespace-pre-wrap rounded-lg bg-sunken/60 p-3">{q.written_answer}</blockquote>
+      ) : (
+        <p className="mt-3 text-muted">Nothing was written.</p>
+      )}
+      {q.guidance && (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-ink-2">Mark scheme</summary>
+          <p className="mt-2 whitespace-pre-wrap text-ink-2">{q.guidance}</p>
+        </details>
+      )}
+      <p className="mt-3">
+        {q.awarded_marks === null ? (
+          <Badge tone="warn">Not marked yet</Badge>
+        ) : (
+          <Badge tone="ok">
+            {q.awarded_marks} of {q.marks} marks{q.marked_by ? ` · ${q.marked_by}` : ""}
+            {q.marked_at ? ` · ${clock(q.marked_at)}` : ""}
+          </Badge>
+        )}
+      </p>
+      {canMark && (
+        <form onSubmit={save} className="mt-3 grid gap-3 border-t border-line pt-3 sm:grid-cols-[8rem_1fr_auto] sm:items-end">
+          <div>
+            <label className="label" htmlFor={`marks-${q.position}`}>Marks awarded</label>
+            <input
+              id={`marks-${q.position}`}
+              className="field"
+              type="number"
+              min={0}
+              max={q.marks}
+              step="0.5"
+              required
+              value={marks}
+              onChange={(e) => setMarks(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="label" htmlFor={`note-${q.position}`}>Note <span className="font-normal text-muted">(optional)</span></label>
+            <input
+              id={`note-${q.position}`}
+              className="field"
+              maxLength={2000}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="What the answer covered"
+            />
+          </div>
+          <Button type="submit" busy={busy}>{q.awarded_marks === null ? "Save marks" : "Update marks"}</Button>
+          <div className="sm:col-span-3"><ErrorText>{error}</ErrorText></div>
+        </form>
+      )}
+    </li>
   );
 }

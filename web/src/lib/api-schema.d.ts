@@ -776,6 +776,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/exam-sittings/{session_id}/answer-mark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Written Answer
+         * @description Marks a person awards for one written answer. The server never awards these: it
+         *     cannot judge a written answer, so until every one is marked the result stays
+         *     incomplete. The note follows the same rule as other staff notes.
+         */
+        post: operations["mark_written_answer_api_exam_sittings__session_id__answer_mark_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/exam-sittings/{session_id}/review": {
         parameters: {
             query?: never;
@@ -1976,16 +1998,38 @@ export interface components {
             /** Reason */
             reason: string;
         };
-        /** AnswerIn */
+        /**
+         * AnswerIn
+         * @description One saved answer. A choice question sends `option`, a written question sends `text`;
+         *     the served question decides which is accepted.
+         */
         AnswerIn: {
             /** Position */
             position: number;
             /** Option */
             option?: number | null;
+            /** Text */
+            text?: string | null;
             /** Event Id */
             event_id: string;
             /** Client At */
             client_at?: string | null;
+        };
+        /**
+         * AnswerMarkIn
+         * @description What a person awards for one written answer. `awarded_marks` is checked against the
+         *     question's own marks when it is saved.
+         */
+        AnswerMarkIn: {
+            /** Position */
+            position: number;
+            /** Awarded Marks */
+            awarded_marks: number;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
         };
         /** AppListOut */
         AppListOut: {
@@ -3330,6 +3374,10 @@ export interface components {
             answers: {
                 [key: string]: number | null;
             };
+            /** Written Answers */
+            written_answers?: {
+                [key: string]: string;
+            };
             /** Clock */
             clock: {
                 [key: string]: unknown;
@@ -3449,24 +3497,43 @@ export interface components {
             /** Imported */
             imported: number;
         };
-        /** QuestionIn */
+        /**
+         * QuestionIn
+         * @description A choice question carries options and the correct one. A written question carries
+         *     neither: there is nothing to compare an answer against, so only a person can mark it.
+         */
         QuestionIn: {
             /** Topic */
             topic: string;
+            /** @default choice */
+            kind: components["schemas"]["QuestionKind"];
             /** @default medium */
             difficulty: components["schemas"]["Difficulty"];
             /** Stem */
             stem: string;
             /** Options */
-            options: string[];
+            options?: string[];
             /** Correct Index */
-            correct_index: number;
+            correct_index?: number | null;
+            /**
+             * Guidance
+             * @default
+             */
+            guidance: string;
+            /** Max Words */
+            max_words?: number | null;
             /**
              * Marks
              * @default 1
              */
             marks: number;
         };
+        /**
+         * QuestionKind
+         * @description How a question is answered, and therefore how it can be marked.
+         * @enum {string}
+         */
+        QuestionKind: "choice" | "written";
         /** QuestionOut */
         QuestionOut: {
             /**
@@ -3483,13 +3550,18 @@ export interface components {
             version: number;
             /** Topic */
             topic: string;
+            kind: components["schemas"]["QuestionKind"];
             difficulty: components["schemas"]["Difficulty"];
             /** Stem */
             stem: string;
             /** Options */
             options: string[];
             /** Correct Index */
-            correct_index: number;
+            correct_index: number | null;
+            /** Guidance */
+            guidance: string;
+            /** Max Words */
+            max_words: number | null;
             /** Marks */
             marks: number;
             /** Archived */
@@ -3618,6 +3690,7 @@ export interface components {
             position: number;
             /** Topic */
             topic: string;
+            kind: components["schemas"]["QuestionKind"];
             /** Stem */
             stem: string;
             /** Options */
@@ -3625,13 +3698,34 @@ export interface components {
             /** Chosen */
             chosen: number | null;
             /** Correct */
-            correct: number;
+            correct: number | null;
             /** Marks */
             marks: number;
             /** Open Ms */
             open_ms: number;
             /** Changes */
             changes: number;
+            /** Written Answer */
+            written_answer?: string | null;
+            /**
+             * Guidance
+             * @default
+             */
+            guidance: string;
+            /** Awarded Marks */
+            awarded_marks?: number | null;
+            /**
+             * Mark Note
+             * @default
+             */
+            mark_note: string;
+            /**
+             * Marked By
+             * @default
+             */
+            marked_by: string;
+            /** Marked At */
+            marked_at?: string | null;
         };
         /**
          * RequestStatus
@@ -3915,6 +4009,11 @@ export interface components {
             percent: number | null;
             /** Above Pass Mark */
             above_pass_mark: boolean | null;
+            /**
+             * Awaiting Marking
+             * @default 0
+             */
+            awaiting_marking: number;
             /** Decision */
             decision: string | null;
         };
@@ -5462,6 +5561,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["IdentityReviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_written_answer_api_exam_sittings__session_id__answer_mark_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerMarkIn"];
             };
         };
         responses: {

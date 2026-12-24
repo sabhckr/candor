@@ -12,13 +12,14 @@ else is marked **not verified**.
 | Candor can | Candor cannot |
 | --- | --- |
 | Run the same timed exam for every candidate, with the clock kept by the server | Lock the computer, or see other apps, tabs or windows |
-| Save each answer as it is chosen and restore it after a refresh or a dropped connection | Stop screenshots, screen recorders, or a phone pointed at the screen |
+| Save each answer as it is chosen or typed, and restore it after a refresh or a dropped connection | Stop screenshots, screen recorders, or a phone pointed at the screen |
 | Record when the exam page was hidden, lost focus or left full screen, and for how long | See what the candidate switched to, or why |
 | Switch off copy, cut, paste, drag-and-drop and the right-click menu inside the exam page, and count attempts | Read or control the computer's own clipboard, or anything outside the exam page |
 | Pause the exam when screen sharing stops, and resume it | Force a screen share, choose the screen, or skip the browser's permission prompt |
 | Put the candidate's name and a session code faintly over each question | Prevent a watermarked photo being taken; it only makes one traceable |
 | Take a still from the camera at the agreed interval, if the exam uses snapshots | See anything between snapshots or outside the camera's view |
-| Keep correct answers on the server and mark there | Tell whether a second device, another person or an AI tool was used |
+| Keep correct answers on the server and mark choice questions there | Tell whether a second device, another person or an AI tool was used |
+| Show a written answer to a person with the mark scheme beside it, and record the marks they award | Mark a written answer itself, or judge how good one is. There is nothing to compare it against, so a person marks every one |
 | Keep a tamper-evident record of what happened and who looked at it | Prove misconduct. Every event is a reason to look, never proof |
 
 No event is turned into a judgement, no score of a candidate's conduct exists, and nothing

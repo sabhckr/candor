@@ -285,7 +285,7 @@ export function ExamBoard() {
                     <td className="whitespace-nowrap px-3 py-2">{time(r.ended_at)}</td>
                     <td className="px-3 py-2">
                       {r.percent === null || r.percent === undefined ? "–" : (
-                        <>{r.percent}%<span className="block text-xs text-muted">{r.above_pass_mark ? "Above pass mark" : "Below pass mark"}</span></>
+                        <>{r.percent}%<span className="block text-xs text-muted">{r.awaiting_marking > 0 ? "Awaiting marking" : r.above_pass_mark ? "Above pass mark" : "Below pass mark"}</span></>
                       )}
                     </td>
                     <td className="px-3 py-2">

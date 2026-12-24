@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { FocusReminder, StrictWarning } from "@/components/exam/warnings";
 import { Button, cx, ErrorText } from "@/components/ui";
 import { api, apiBlob, ApiError, type ExamPaper, type ExamPortal } from "@/lib/api";
-import { SaveQueue, type SendResult } from "@/lib/exam/autosave";
+import { SaveQueue, Typing, countWords, type SendResult } from "@/lib/exam/autosave";
 import { Countdown, crossedMark, formatRemaining, spokenRemaining, type ServerClock } from "@/lib/exam/clock";
 import { EventReporter } from "@/lib/exam/events";
 import { enterFullscreen, installFocusMonitor, leaveFullscreen } from "@/lib/exam/focus";
@@ -23,8 +23,11 @@ import { VisionTracker } from "@/lib/live/vision";
 interface Question {
   position: number;
   topic: string;
+  /** "choice": pick an option. "written": type an answer, which a person marks. */
+  kind: "choice" | "written";
   stem: string;
   options: string[];
+  max_words: number | null;
   marks: number;
 }
 
@@ -78,6 +81,12 @@ export function ExamRoom({
   const [answers, setAnswers] = useState<Record<number, number | null>>(
     initialPaper.answers as Record<number, number | null>,
   );
+  const [written, setWritten] = useState<Record<number, string>>(
+    (initialPaper.written_answers ?? {}) as Record<number, string>,
+  );
+  // Typing is held briefly so a burst of keystrokes costs one save, not one each. It is
+  // sent at once when the candidate leaves the box, changes question or hands in.
+  const typing = useMemo(() => new Typing(800), []);
   const [index, setIndex] = useState(0);
   const [remaining, setRemaining] = useState(0);
   const [spoken, setSpoken] = useState("");
@@ -191,6 +200,7 @@ export function ExamRoom({
       if (paper.questions.length > 0) {
         setQuestions(paper.questions as unknown as Question[]);
         setAnswers(paper.answers as Record<number, number | null>);
+        setWritten((paper.written_answers ?? {}) as Record<number, string>);
       }
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) finish();
@@ -576,6 +586,21 @@ export function ExamRoom({
     if (!paused && questions.length > 0) reporter.report("question_opened", { position: index });
   }, [index, paused, questions.length, reporter]);
 
+  // Moving to another question sends whatever was being typed, rather than holding it.
+  useEffect(() => () => typing.flush(), [index, typing]);
+  useEffect(() => () => typing.dispose(), [typing]);
+
+  function write(text: string) {
+    if (paused) return;
+    const at = index;
+    if (!touched.current.has(at)) {
+      touched.current.add(at);
+      reporter.report("first_interaction", { position: at });
+    }
+    setWritten((w) => ({ ...w, [at]: text }));
+    typing.push(() => queue.setText(at, text.trim() === "" ? null : text));
+  }
+
   function choose(option: number) {
     if (paused) return;
     if (!touched.current.has(index)) {
@@ -617,8 +642,9 @@ export function ExamRoom({
     setBusy(true);
     setError("");
     try {
-      // Every answer must reach the server before handing in, including one still on its way
-      // or waiting to retry after a network blip.
+      // Every answer must reach the server before handing in, including a line still being
+      // typed and one on its way or waiting to retry after a network blip.
+      typing.flush();
       const saved = await queue.drain();
       if (!saved && !queue.halted) {
         setError("Some answers have not reached the server yet. Check your connection, then press Submit again.");
@@ -639,7 +665,9 @@ export function ExamRoom({
   }
 
   const q = questions[index];
-  const unanswered = questions.filter((x) => answers[x.position] == null).map((x) => x.position + 1);
+  const isAnswered = (x: Question) =>
+    x.kind === "written" ? (written[x.position] ?? "").trim() !== "" : answers[x.position] != null;
+  const unanswered = questions.filter((x) => !isAnswered(x)).map((x) => x.position + 1);
   const saveState = queue.state();
   void saveTick;
   const low = remaining <= 5 * 60_000;
@@ -724,6 +752,32 @@ export function ExamRoom({
                 Question {index + 1} of {questions.length} · {q.topic} · {q.marks} {q.marks === 1 ? "mark" : "marks"}
               </p>
               <h2 id="q-title" className="mt-2 whitespace-pre-wrap text-lg font-medium">{q.stem}</h2>
+              {q.kind === "written" ? (
+                <div className="mt-4">
+                  <label className="label" htmlFor={`q-written-${index}`}>Your answer</label>
+                  <textarea
+                    id={`q-written-${index}`}
+                    className="field min-h-56"
+                    value={written[index] ?? ""}
+                    disabled={paused}
+                    onChange={(e) => write(e.target.value)}
+                    onBlur={() => typing.flush()}
+                    placeholder="Write your answer here."
+                  />
+                  <p className="mt-2 flex flex-wrap gap-x-3 text-sm text-muted">
+                    <span>
+                      {countWords(written[index] ?? "")}
+                      {q.max_words === null ? " words" : ` of ${q.max_words} words`}
+                    </span>
+                    <span>A person marks this answer.</span>
+                  </p>
+                  {q.max_words !== null && countWords(written[index] ?? "") > q.max_words && (
+                    <p role="status" className="mt-1 text-sm text-warn">
+                      This answer is over the {q.max_words}-word limit. Shorten it so it can be saved.
+                    </p>
+                  )}
+                </div>
+              ) : (
               <div role="radiogroup" aria-labelledby="q-title" className="mt-4 space-y-2">
                 {q.options.map((o, i) => {
                   const on = answers[index] === i;
@@ -735,6 +789,7 @@ export function ExamRoom({
                   );
                 })}
               </div>
+              )}
               {blockedNotice && (
                 <p role="status" className="mt-3 rounded-lg bg-sunken px-3 py-2 text-sm text-ink-2">
                   Copying, pasting and the right-click menu are switched off inside the exam page.
@@ -754,7 +809,7 @@ export function ExamRoom({
             <p className="eyebrow">Questions</p>
             <ol className="mt-2 grid grid-cols-5 gap-1.5">
               {questions.map((x) => {
-                const answered = answers[x.position] != null;
+                const answered = isAnswered(x);
                 const current = x.position === index;
                 return (
                   <li key={x.position}>

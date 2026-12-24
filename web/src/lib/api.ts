@@ -43,6 +43,7 @@ export type ExamSummary = Schemas["ExamSummaryOut"];
 export type ExamIn = Schemas["ExamIn"];
 export type Safeguards = Schemas["Safeguards"];
 export type Difficulty = Schemas["Difficulty"];
+export type QuestionKind = Schemas["QuestionKind"];
 export type ExamPortal = Schemas["ExamPortalOut"];
 export type ExamPaper = Schemas["PaperOut"];
 export type SittingRow = Schemas["SittingRowOut"];

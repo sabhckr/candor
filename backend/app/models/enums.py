@@ -116,6 +116,13 @@ class Difficulty(StrEnum):
     HARD = "hard"
 
 
+class QuestionKind(StrEnum):
+    """How a question is answered, and therefore how it can be marked."""
+
+    CHOICE = "choice"  # multiple choice: one correct option, marked by the server
+    WRITTEN = "written"  # the candidate writes an answer; only a person can mark it
+
+
 class QuestionSelection(StrEnum):
     FIXED = "fixed"  # the same pinned questions for every candidate
     PER_TOPIC = "per_topic"  # N questions drawn per topic for each session

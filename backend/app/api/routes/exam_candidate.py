@@ -405,6 +405,7 @@ def _paper(db: Session, es: ExamSession) -> PaperOut:
     return PaperOut(
         questions=exam_runtime.paper_for_candidate(db, es),
         answers=exam_runtime.answers_for_candidate(db, es),
+        written_answers=exam_runtime.written_answers_for_candidate(db, es),
         clock=_jsonable(exam_runtime.clock(es)),
     )
 
@@ -443,7 +444,9 @@ def save_answer(
     _iv, es = _sitting(sess, db)
     _limit("answers", es.id, get_settings().answer_saves_per_minute)
     exam_runtime.require_running(db, es)
-    exam_runtime.save_answer(db, es, body.position, body.option, body.event_id, body.client_at)
+    exam_runtime.save_answer(
+        db, es, body.position, body.option, body.event_id, body.client_at, text=body.text
+    )
     db.commit()
 
 

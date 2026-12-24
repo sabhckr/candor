@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import random
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any, cast
 
@@ -18,6 +19,7 @@ from app.core.db import as_utc, utcnow
 from app.models import (
     Exam,
     ExamAnswer,
+    ExamAnswerMark,
     ExamResult,
     ExamSession,
     Interview,
@@ -26,7 +28,7 @@ from app.models import (
     QuestionVersion,
     SessionEvent,
 )
-from app.models.enums import ActorType, ExamState, QuestionSelection
+from app.models.enums import ActorType, ExamState, QuestionKind, QuestionSelection
 from app.services import exam_sessions as sessions
 from app.services import livekit
 from app.services.exam_sessions import RUNNING, S, notify, record_event, transition
@@ -87,7 +89,8 @@ def _versions(db: Session, es: ExamSession) -> list[QuestionVersion]:
 
 def paper_for_candidate(db: Session, es: ExamSession) -> list[dict[str, Any]]:
     """What the candidate's browser receives: wording and options in served order. No
-    correct answers, no version ids, no original option positions."""
+    correct answers, no version ids, no original option positions, and never the mark
+    scheme for a written question."""
     exam = sessions.exam_of(db, es)
     out = []
     for i, (q, v) in enumerate(zip(es.served or [], _versions(db, es), strict=True)):
@@ -95,8 +98,10 @@ def paper_for_candidate(db: Session, es: ExamSession) -> list[dict[str, Any]]:
             {
                 "position": i,
                 "topic": v.topic,
+                "kind": v.kind.value,
                 "stem": v.stem,
                 "options": [v.options[j] for j in q["options"]],
+                "max_words": v.max_words,
                 "marks": exam.marks_per_question or v.marks,
             }
         )
@@ -104,7 +109,7 @@ def paper_for_candidate(db: Session, es: ExamSession) -> list[dict[str, Any]]:
 
 
 def answers_for_candidate(db: Session, es: ExamSession) -> dict[int, int | None]:
-    """{position: shown option index} for the candidate's own saved answers."""
+    """{position: shown option index} for the candidate's own saved choice answers."""
     out: dict[int, int | None] = {}
     served = es.served or []
     for a in db.scalars(select(ExamAnswer).where(ExamAnswer.session_id == es.id)):
@@ -112,6 +117,25 @@ def answers_for_candidate(db: Session, es: ExamSession) -> dict[int, int | None]
             continue
         out[a.position] = served[a.position]["options"].index(a.option_index)
     return out
+
+
+def written_answers_for_candidate(db: Session, es: ExamSession) -> dict[int, str]:
+    """{position: what the candidate wrote} for their own written answers."""
+    served = es.served or []
+    return {
+        a.position: a.text
+        for a in db.scalars(select(ExamAnswer).where(ExamAnswer.session_id == es.id))
+        if a.text is not None and a.position < len(served)
+    }
+
+
+def version_at(db: Session, es: ExamSession, position: int) -> QuestionVersion:
+    """The question version served at `position`."""
+    return _versions(db, es)[position]
+
+
+def word_count(text: str) -> int:
+    return len(text.split())
 
 
 # ------------------------------------------------------------------ the clock
@@ -294,6 +318,7 @@ def save_answer(
     shown_index: int | None,
     client_event_id: str,
     client_at: datetime | None,
+    text: str | None = None,
 ) -> None:
     # Lock the sitting and read it again first. Ending a sitting claims the same row, so a
     # save and an end can no longer overlap: either the save lands before the sitting is
@@ -311,36 +336,78 @@ def save_answer(
     served = es.served or []
     if not 0 <= position < len(served):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown question")
+    version = version_at(db, es, position)
+    written = version.kind is QuestionKind.WRITTEN
+    if written and shown_index is not None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "this question is answered in writing"
+        )
+    if not written and text is not None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "this question is answered by choosing an option"
+        )
     order = served[position]["options"]
     if shown_index is not None and not 0 <= shown_index < len(order):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown option")
     option = None if shown_index is None else int(order[shown_index])
+    # An empty box is a cleared answer, not an answer of no words.
+    if written and text is not None and not text.strip():
+        text = None
+    # The page keeps the candidate inside the limit; the server is the backstop, so a page
+    # that stops counting cannot save a longer answer than the question allows.
+    if text is not None and version.max_words is not None:
+        over = word_count(text) - version.max_words
+        if over > 0:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"this answer is {over} word{'s' if over != 1 else ''} over the "
+                f"{version.max_words}-word limit",
+            )
     current = db.scalar(
         select(ExamAnswer)
         .where(ExamAnswer.session_id == es.id, ExamAnswer.position == position)
         .with_for_update()
     )
-    before = current.option_index if current else None
-    kind = (
-        "answer_cleared"
-        if option is None
-        else "answer_selected"
-        if before is None
-        else "answer_changed"
-    )
+    if written:
+        before_text = current.text if current else None
+        kind = (
+            "answer_cleared"
+            if text is None
+            else "answer_written"
+            if before_text is None
+            else "answer_changed"
+        )
+        # Only the length is recorded: the activity record is append-only and never holds a
+        # copy of what the candidate wrote. The answer itself lives in `exam_answers`.
+        details: dict[str, Any] = {"position": position, "length": len(text or "")}
+    else:
+        before = current.option_index if current else None
+        kind = (
+            "answer_cleared"
+            if option is None
+            else "answer_selected"
+            if before is None
+            else "answer_changed"
+        )
+        details = {"position": position, "option": option}
     # The event id makes the save idempotent: a retry of the same save changes nothing.
     if not record_event(
         db,
         es,
         kind,
-        {"position": position, "option": option},
+        details,
         client_event_id=client_event_id,
         client_at=client_at,
     ):
         return
     if current is None:
-        db.add(ExamAnswer(session_id=es.id, position=position, option_index=option))
-    elif before != option:
+        db.add(ExamAnswer(session_id=es.id, position=position, option_index=option, text=text))
+    elif written:
+        if current.text != text:
+            current.text = text
+            current.changes += 1
+            current.saved_at = utcnow()
+    elif current.option_index != option:
         current.option_index = option
         current.changes += 1
         current.saved_at = utcnow()
@@ -750,20 +817,28 @@ def _timing(db: Session, es: ExamSession, n: int) -> dict[str, Any]:
 
 
 def score(
-    questions: list[tuple[str, int, int]],
+    questions: list[tuple[str, int | None, int]],
     answers: dict[int, int | None],
     *,
     negative_marks: float,
     pass_mark_percent: int,
+    written: Mapping[int, float | None] | None = None,
 ) -> dict[str, Any]:
-    """Pure marking. `questions` is [(topic, correct option index, marks)] in served order;
-    `answers` maps position to the chosen option index (missing or None: unanswered).
+    """Pure marking. `questions` is [(topic, correct option index, marks)] in served order,
+    where a correct index of None means the question is answered in writing; `answers` maps
+    position to the chosen option index (missing or None: unanswered).
 
     Correct: the question's marks. Wrong: zero, or minus `negative_marks` when the exam uses
     minus marks. Unanswered: always zero. The percentage is of the total and never below 0.
+
+    Written questions are not marked here. `written` maps position to the marks a person
+    awarded, or None when nobody has marked it yet; a missing position counts as unmarked.
+    An unmarked answer adds nothing and is counted in `awaiting_marking`, so a part-marked
+    paper never reads as a finished result.
     """
-    correct = wrong = unanswered = 0
-    marks = minus = 0.0
+    written = written or {}
+    correct = wrong = unanswered = awaiting = 0
+    marks = minus = written_total = 0.0
     topics: dict[str, dict[str, Any]] = {}
     for pos, (topic, right, worth) in enumerate(questions):
         t = topics.setdefault(
@@ -771,6 +846,15 @@ def score(
             {"topic": topic, "correct": 0, "wrong": 0, "unanswered": 0, "marks": 0.0, "total": 0},
         )
         t["total"] += worth
+        if right is None:
+            written_total += worth
+            awarded = written.get(pos)
+            if awarded is None:
+                awaiting += 1
+            else:
+                marks += awarded
+                t["marks"] += awarded
+            continue
         chosen = answers.get(pos)
         if chosen is None:
             unanswered += 1
@@ -801,12 +885,18 @@ def score(
         "minus_marks": round(minus, 2),
         "total_marks": total,
         "percent": percent,
-        "above_pass_mark": percent >= pass_mark_percent,
+        # Only meaningful once every written answer has been marked.
+        "above_pass_mark": awaiting == 0 and percent >= pass_mark_percent,
+        "awaiting_marking": awaiting,
+        "written_total_marks": round(written_total, 2),
         "per_topic": per_topic,
     }
 
 
 def mark(db: Session, es: ExamSession) -> ExamResult:
+    """Mark what the server can. Choice questions are marked here; written answers carry
+    only the marks a person has already awarded, so re-running this after someone marks an
+    answer brings the result up to date without ever marking a written answer itself."""
     exam = sessions.exam_of(db, es)
     versions = _versions(db, es)
     questions = [(v.topic, v.correct_index, exam.marks_per_question or v.marks) for v in versions]
@@ -814,11 +904,16 @@ def mark(db: Session, es: ExamSession) -> ExamResult:
         a.position: a.option_index
         for a in db.scalars(select(ExamAnswer).where(ExamAnswer.session_id == es.id))
     }
+    written = {
+        m.position: m.awarded_marks
+        for m in db.scalars(select(ExamAnswerMark).where(ExamAnswerMark.session_id == es.id))
+    }
     s = score(
         questions,
         answers,
         negative_marks=exam.negative_marks,
         pass_mark_percent=exam.pass_mark_percent,
+        written=written,
     )
     result = db.scalar(select(ExamResult).where(ExamResult.session_id == es.id))
     if result is None:

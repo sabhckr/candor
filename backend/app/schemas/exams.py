@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, model_validator
 
-from app.models.enums import CameraEvidence, Difficulty, QuestionSelection
+from app.models.enums import CameraEvidence, Difficulty, QuestionKind, QuestionSelection
 from app.schemas import Name, ShortText
 from app.services.app_list import APP_IDS
 
@@ -16,8 +16,14 @@ Topic = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 Stem = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)]
 OptionText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
+Guidance = Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)]
+AnswerText = Annotated[str, StringConstraints(max_length=20_000)]
+
 MIN_OPTIONS = 2
 MAX_OPTIONS = 6
+# A written answer's word limit, when the question sets one.
+MIN_MAX_WORDS = 10
+MAX_MAX_WORDS = 2000
 MAX_EXAM_QUESTIONS = 200
 MAX_IMPORT_BYTES = 1_000_000
 MAX_IMPORT_ROWS = 500
@@ -27,16 +33,42 @@ MAX_IMPORT_ROWS = 500
 
 
 class QuestionIn(BaseModel):
+    """A choice question carries options and the correct one. A written question carries
+    neither: there is nothing to compare an answer against, so only a person can mark it."""
+
     topic: Topic
+    kind: QuestionKind = QuestionKind.CHOICE
     difficulty: Difficulty = Difficulty.MEDIUM
     stem: Stem
-    options: list[OptionText] = Field(min_length=MIN_OPTIONS, max_length=MAX_OPTIONS)
-    # Position of the one correct option in `options` (0-based).
-    correct_index: int = Field(ge=0, lt=MAX_OPTIONS)
+    options: list[OptionText] = Field(default_factory=list, max_length=MAX_OPTIONS)
+    # Position of the one correct option in `options` (0-based). None for a written question.
+    correct_index: int | None = Field(default=None, ge=0, lt=MAX_OPTIONS)
+    # Written questions: the mark scheme for whoever marks the answer, never shown to the
+    # candidate, and an optional word limit, which is shown to them.
+    guidance: Guidance = ""
+    max_words: int | None = Field(default=None, ge=MIN_MAX_WORDS, le=MAX_MAX_WORDS)
     marks: int = Field(default=1, ge=1, le=100)
 
+    @property
+    def written(self) -> bool:
+        return self.kind is QuestionKind.WRITTEN
+
     @model_validator(mode="after")
-    def _one_correct_distinct_options(self) -> QuestionIn:
+    def _kind_fits_its_fields(self) -> QuestionIn:
+        if self.written:
+            if self.options:
+                raise ValueError("a written question has no options")
+            if self.correct_index is not None:
+                raise ValueError("a written question has no correct answer")
+            return self
+        if self.guidance:
+            raise ValueError("guidance is for written questions only")
+        if self.max_words is not None:
+            raise ValueError("a word limit is for written questions only")
+        if len(self.options) < MIN_OPTIONS:
+            raise ValueError(f"a choice question needs at least {MIN_OPTIONS} options")
+        if self.correct_index is None:
+            raise ValueError("choose which option is correct")
         if self.correct_index >= len(self.options):
             raise ValueError("the correct option must be one of the options")
         if len({o.casefold() for o in self.options}) != len(self.options):
@@ -49,10 +81,13 @@ class QuestionOut(BaseModel):
     version_id: uuid.UUID
     version: int
     topic: str
+    kind: QuestionKind
     difficulty: Difficulty
     stem: str
     options: list[str]
-    correct_index: int
+    correct_index: int | None
+    guidance: str
+    max_words: int | None
     marks: int
     archived: bool
     created_at: datetime
@@ -355,6 +390,9 @@ class SittingRowOut(BaseModel):
     ended_at: datetime | None
     percent: float | None
     above_pass_mark: bool | None
+    # Written answers still waiting for a person; while above zero the percentage covers
+    # part of the paper only.
+    awaiting_marking: int = 0
     decision: str | None
 
 
@@ -395,13 +433,21 @@ class RecordingStart(BaseModel):
 class ReportQuestionOut(BaseModel):
     position: int
     topic: str
+    kind: QuestionKind
     stem: str
-    options: list[str]  # in the order this candidate saw them
+    options: list[str]  # in the order this candidate saw them; empty when written
     chosen: int | None  # index into `options`
-    correct: int  # index into `options`
+    correct: int | None  # index into `options`; None when written
     marks: int
     open_ms: int
     changes: int
+    # Written questions only.
+    written_answer: str | None = None
+    guidance: str = ""
+    awarded_marks: float | None = None
+    mark_note: str = ""
+    marked_by: str = ""
+    marked_at: datetime | None = None
 
 
 class ReportOut(BaseModel):
@@ -502,16 +548,57 @@ class FocusIn(BaseModel):
 
 class PaperOut(BaseModel):
     questions: list[dict[str, object]]
+    # {position: chosen option as shown} for choice questions.
     answers: dict[int, int | None]
+    # {position: what the candidate wrote} for written questions.
+    written_answers: dict[int, str] = Field(default_factory=dict)
     clock: dict[str, object]
 
 
 class AnswerIn(BaseModel):
+    """One saved answer. A choice question sends `option`, a written question sends `text`;
+    the served question decides which is accepted."""
+
     position: int = Field(ge=0, lt=MAX_EXAM_QUESTIONS)
     # Index of the chosen option as shown, or None to clear the answer.
     option: int | None = Field(default=None, ge=0, lt=MAX_OPTIONS)
+    # What the candidate wrote, or None to clear it.
+    text: AnswerText | None = None
     event_id: EventId
     client_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _one_kind_of_answer(self) -> AnswerIn:
+        if self.option is not None and self.text is not None:
+            raise ValueError("send either a chosen option or written text, not both")
+        return self
+
+
+class AnswerMarkIn(BaseModel):
+    """What a person awards for one written answer. `awarded_marks` is checked against the
+    question's own marks when it is saved."""
+
+    position: int = Field(ge=0, lt=MAX_EXAM_QUESTIONS)
+    awarded_marks: float = Field(ge=0)
+    note: ShortText = ""
+
+
+class AnswerMarkOut(BaseModel):
+    position: int
+    awarded_marks: float
+    note: str
+    marked_by: str
+    marked_at: datetime
+    updated_at: datetime
+
+
+class MarkingOut(BaseModel):
+    """Where a sitting's written marking has got to."""
+
+    written_questions: int
+    marked: int
+    awaiting_marking: int
+    marks: list[AnswerMarkOut]
 
 
 class ClientEventIn(BaseModel):
