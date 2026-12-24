@@ -30,6 +30,7 @@ from app.models.enums import (
     EmailStatus,
     ExamState,
     JobStatus,
+    QuestionKind,
     QuestionSelection,
     enum_column,
 )
@@ -40,8 +41,11 @@ class Question(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
-    # Topic and difficulty of the current version, kept here for filtering.
+    # Topic, kind and difficulty of the current version, kept here for filtering.
     topic: Mapped[str] = mapped_column(String(60), index=True)
+    kind: Mapped[QuestionKind] = mapped_column(
+        enum_column(QuestionKind), default=QuestionKind.CHOICE, index=True
+    )
     difficulty: Mapped[Difficulty] = mapped_column(enum_column(Difficulty))
     # Number of the current version (1-based).
     version: Mapped[int] = mapped_column(Integer, default=1)
@@ -56,7 +60,13 @@ class Question(Base):
 
 
 class QuestionVersion(Base):
-    """Immutable once written. `correct_index` never leaves the server for candidates."""
+    """Immutable once written. `correct_index` and `guidance` never leave the server for
+    candidates.
+
+    A choice question carries its options and the index of the correct one. A written
+    question carries no options and no correct answer: there is nothing for the server to
+    compare an answer against, so only a person can mark it.
+    """
 
     __tablename__ = "question_versions"
     __table_args__ = (UniqueConstraint("question_id", "version"),)
@@ -65,10 +75,20 @@ class QuestionVersion(Base):
     question_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("questions.id"), index=True)
     version: Mapped[int] = mapped_column(Integer)
     topic: Mapped[str] = mapped_column(String(60))
+    kind: Mapped[QuestionKind] = mapped_column(
+        enum_column(QuestionKind), default=QuestionKind.CHOICE
+    )
     difficulty: Mapped[Difficulty] = mapped_column(enum_column(Difficulty))
     stem: Mapped[str] = mapped_column(Text)
-    options: Mapped[list[str]] = mapped_column(JSON)
-    correct_index: Mapped[int] = mapped_column(Integer)
+    # Choice questions only; an empty list for a written question.
+    options: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Choice questions only; None for a written question.
+    correct_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Written questions only: the mark scheme shown to whoever marks the answer. Never sent
+    # to a candidate, and never used to mark anything automatically.
+    guidance: Mapped[str] = mapped_column(Text, default="")
+    # Written questions only: a word limit shown to the candidate, or None for no limit.
+    max_words: Mapped[int | None] = mapped_column(Integer, nullable=True)
     marks: Mapped[int] = mapped_column(Integer, default=1)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
@@ -247,7 +267,11 @@ class EmailMessage(Base):
 
 
 class ExamAnswer(Base):
-    """The current answer to one served question. Its history is in `session_events`."""
+    """The current answer to one served question. Its history is in `session_events`.
+
+    A choice question sets `option_index`; a written question sets `text`. Exactly one of
+    the two is used, decided by the served question's kind.
+    """
 
     __tablename__ = "exam_answers"
     __table_args__ = (UniqueConstraint("session_id", "position"),)
@@ -259,8 +283,30 @@ class ExamAnswer(Base):
     # Index of the chosen option in the question version (not the shuffled position);
     # None when the candidate cleared the answer.
     option_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Written questions only: what the candidate wrote, or None when they cleared it. The
+    # text is never copied into the append-only activity record, which keeps only its length.
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
     changes: Mapped[int] = mapped_column(Integer, default=0)
     saved_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+
+
+class ExamAnswerMark(Base):
+    """What a person awarded for one written answer. Never set by the system: the server
+    cannot judge a written answer, so a sitting with written questions is not fully marked
+    until a person has marked every one of them."""
+
+    __tablename__ = "exam_answer_marks"
+    __table_args__ = (UniqueConstraint("session_id", "position"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("exam_sessions.id"), index=True)
+    # Index into the sitting's `served` list, matching `ExamAnswer.position`.
+    position: Mapped[int] = mapped_column(Integer)
+    awarded_marks: Mapped[float] = mapped_column(Float)
+    note: Mapped[str] = mapped_column(Text, default="")
+    marked_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    marked_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
 
 
 class SessionEvent(Base):
@@ -327,7 +373,12 @@ class ExamException(Base):
 
 
 class ExamResult(Base):
-    """Marked by the server when a sitting is submitted or its time runs out."""
+    """Marked by the server when a sitting is submitted or its time runs out.
+
+    The server marks choice questions only. `awaiting_marking` counts written answers no
+    one has marked yet; while it is above zero the marks and percentage cover part of the
+    paper, and `above_pass_mark` is not meaningful until it reaches zero.
+    """
 
     __tablename__ = "exam_results"
 
@@ -342,6 +393,10 @@ class ExamResult(Base):
     percent: Mapped[float] = mapped_column(Float)
     # A label only ("Above pass mark" / "Below pass mark"). Never a decision.
     above_pass_mark: Mapped[bool] = mapped_column(Boolean)
+    # Written questions: how many answers are still waiting for a person to mark them, and
+    # the marks available from written questions in this paper.
+    awaiting_marking: Mapped[int] = mapped_column(Integer, default=0)
+    written_total_marks: Mapped[float] = mapped_column(Float, default=0.0)
     per_topic: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     timing: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     marked_at: Mapped[datetime] = mapped_column(default=utcnow, nullable=False)
