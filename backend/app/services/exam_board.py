@@ -29,7 +29,7 @@ from app.models import (
     Organization,
     SessionEvent,
 )
-from app.models.enums import ConsentAction
+from app.models.enums import ConsentAction, QuestionKind
 from app.schemas.exams import (
     MAX_IMPORT_ROWS,
     CandidateRowOut,
@@ -41,7 +41,7 @@ from app.schemas.exams import (
     ReportQuestionOut,
     SittingRowOut,
 )
-from app.services import exam_labels, exam_periods, exam_recordings, exam_runtime
+from app.services import exam_labels, exam_marking, exam_periods, exam_recordings, exam_runtime
 from app.services import exam_sessions as sessions
 from app.services.email import latest_email
 from app.services.exam_runtime import WORTH_A_LOOK
@@ -234,6 +234,8 @@ def report(db: Session, es: ExamSession) -> ReportOut:
     answers = {
         a.position: a for a in db.scalars(select(ExamAnswer).where(ExamAnswer.session_id == es.id))
     }
+    # Marks a person awarded for written answers, with who awarded them.
+    answer_marks = {m.position: m for m in exam_marking.marking(db, es).marks}
     questions: list[ReportQuestionOut] = []
     served = es.served or []
     open_ms = (result.timing or {}).get("open_ms", []) if result else []
@@ -244,17 +246,29 @@ def report(db: Session, es: ExamSession) -> ReportOut:
             chosen = None
             if a is not None and a.option_index is not None:
                 chosen = order.index(a.option_index)
+            written = v.kind is QuestionKind.WRITTEN
+            # A choice question always stores its correct option; a written one never does.
+            correct = None if v.correct_index is None else order.index(v.correct_index)
+            m = answer_marks.get(i)
             questions.append(
                 ReportQuestionOut(
                     position=i,
                     topic=v.topic,
+                    kind=v.kind,
                     stem=v.stem,
-                    options=[v.options[j] for j in order],
+                    options=[] if written else [v.options[j] for j in order],
                     chosen=chosen,
-                    correct=order.index(v.correct_index),
+                    # A written question has no correct option to point at.
+                    correct=correct,
                     marks=exam.marks_per_question or v.marks,
                     open_ms=int(open_ms[i]) if i < len(open_ms) else 0,
                     changes=a.changes if a else 0,
+                    written_answer=a.text if written and a is not None else None,
+                    guidance=v.guidance if written else "",
+                    awarded_marks=m.awarded_marks if m else None,
+                    mark_note=m.note if m else "",
+                    marked_by=m.marked_by if m else "",
+                    marked_at=m.marked_at if m else None,
                 )
             )
     result_out: dict[str, Any] | None = None
@@ -268,7 +282,17 @@ def report(db: Session, es: ExamSession) -> ReportOut:
             "total_marks": result.total_marks,
             "percent": result.percent,
             "above_pass_mark": result.above_pass_mark,
-            "pass_label": "Above pass mark" if result.above_pass_mark else "Below pass mark",
+            "awaiting_marking": result.awaiting_marking,
+            "written_total_marks": result.written_total_marks,
+            # While written answers are unmarked the paper is only part marked, so there is
+            # no pass label to give yet.
+            "pass_label": (
+                "Awaiting marking"
+                if result.awaiting_marking
+                else "Above pass mark"
+                if result.above_pass_mark
+                else "Below pass mark"
+            ),
             "per_topic": result.per_topic,
             "timing": result.timing,
             "marked_at": result.marked_at.isoformat(),

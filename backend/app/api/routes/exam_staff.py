@@ -53,6 +53,7 @@ from app.realtime.exam_bus import publish_exam
 from app.realtime.hub import in_db
 from app.schemas.exams import (
     AddTimeIn,
+    AnswerMarkIn,
     AssignIn,
     AssignOut,
     CandidateImportIn,
@@ -73,6 +74,7 @@ from app.services import (
     audit,
     evidence,
     exam_board,
+    exam_marking,
     exam_recordings,
     exam_reports,
     exam_runtime,
@@ -462,6 +464,34 @@ def identity_review(
     review.identity_by = ctx.user.id
     review.identity_at = review.updated_at = utcnow()
     _audit(db, ctx, es, "exam.identity_reviewed", result=body.result)
+    sessions.notify(db, es)
+    db.commit()
+    return exam_board.report(db, es)
+
+
+@router.post("/exam-sittings/{session_id}/answer-mark", response_model=ReportOut)
+def mark_written_answer(
+    session_id: uuid.UUID,
+    body: AnswerMarkIn,
+    ctx: StaffContext = HR,
+    db: Session = Depends(get_db),
+) -> ReportOut:
+    """Marks a person awards for one written answer. The server never awards these: it
+    cannot judge a written answer, so until every one is marked the result stays
+    incomplete. The note follows the same rule as other staff notes."""
+    es = _sitting(db, ctx, session_id)
+    earlier = exam_marking.marks_of(db, es).get(body.position)
+    if body.note != (earlier.note if earlier else ""):
+        check_wording(body.note, what="notes")
+    exam_marking.award(db, ctx.user, es, body)
+    _audit(
+        db,
+        ctx,
+        es,
+        "exam.answer_marked",
+        position=body.position,
+        awarded_marks=body.awarded_marks,
+    )
     sessions.notify(db, es)
     db.commit()
     return exam_board.report(db, es)

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import utcnow
 from app.models import Exam, ExamQuestion, Job, Question, QuestionVersion, User
-from app.models.enums import QuestionSelection
+from app.models.enums import QuestionKind, QuestionSelection
 from app.schemas.exams import (
     MAX_IMPORT_ROWS,
     MAX_OPTIONS,
@@ -45,10 +45,13 @@ def question_out(q: Question) -> QuestionOut:
         version_id=v.id,
         version=v.version,
         topic=v.topic,
+        kind=v.kind,
         difficulty=v.difficulty,
         stem=v.stem,
         options=list(v.options),
         correct_index=v.correct_index,
+        guidance=v.guidance,
+        max_words=v.max_words,
         marks=v.marks,
         archived=q.archived_at is not None,
         created_at=q.created_at,
@@ -61,10 +64,13 @@ def _version(q: Question, number: int, body: QuestionIn, user: User) -> Question
         question_id=q.id,
         version=number,
         topic=body.topic,
+        kind=body.kind,
         difficulty=body.difficulty,
         stem=body.stem,
         options=list(body.options),
         correct_index=body.correct_index,
+        guidance=body.guidance,
+        max_words=body.max_words,
         marks=body.marks,
         created_by=user.id,
     )
@@ -74,6 +80,7 @@ def create_question(db: Session, user: User, body: QuestionIn) -> Question:
     q = Question(
         org_id=user.org_id,
         topic=body.topic,
+        kind=body.kind,
         difficulty=body.difficulty,
         version=1,
         created_by=user.id,
@@ -92,16 +99,20 @@ def revise_question(db: Session, user: User, q: Question, body: QuestionIn) -> b
     v = current_version(q)
     same = (
         v.topic == body.topic
+        and v.kind == body.kind
         and v.difficulty == body.difficulty
         and v.stem == body.stem
         and list(v.options) == list(body.options)
         and v.correct_index == body.correct_index
+        and v.guidance == body.guidance
+        and v.max_words == body.max_words
         and v.marks == body.marks
     )
     if same:
         return False
     q.version += 1
     q.topic = body.topic
+    q.kind = body.kind
     q.difficulty = body.difficulty
     q.updated_at = utcnow()
     db.add(_version(q, q.version, body, user))
@@ -114,13 +125,19 @@ def revise_question(db: Session, user: User, q: Question, body: QuestionIn) -> b
 
 CSV_COLUMNS = (
     "topic",
+    "kind",
     "difficulty",
     "marks",
     "stem",
     *(f"option_{i}" for i in range(1, MAX_OPTIONS + 1)),
     "correct",
+    "guidance",
+    "max_words",
 )
-REQUIRED_COLUMNS = ("topic", "stem", "option_1", "option_2", "correct")
+# Always needed. A file without a `kind` column holds choice questions only, so it still
+# needs the option and correct columns and gets the same message as before.
+REQUIRED_COLUMNS = ("topic", "stem")
+CHOICE_COLUMNS = ("option_1", "option_2", "correct")
 
 
 def _row_errors(exc: ValidationError) -> list[str]:
@@ -139,12 +156,17 @@ def _key(topic: str, stem: str) -> tuple[str, str]:
 def parse_questions_csv(db: Session, org_id: uuid.UUID, content: str) -> list[ImportRowOut]:
     """Check every row of a question CSV. Nothing is written.
 
-    Columns: topic, difficulty (easy / medium / hard, optional), marks (optional, default 1),
-    stem, option_1 … option_6 (at least two), correct (the number of the correct option).
+    Columns: topic, kind (choice / written, optional, default choice), difficulty (easy /
+    medium / hard, optional), marks (optional, default 1), stem.
+
+    Choice questions: option_1 … option_6 (at least two) and correct, the number of the
+    correct option. Written questions: no options and no correct answer; guidance (the mark
+    scheme, optional) and max_words (an optional word limit) instead.
     """
     reader = csv.DictReader(io.StringIO(content.lstrip("﻿")))
     header = [h.strip().lower() for h in (reader.fieldnames or [])]
-    missing = [c for c in REQUIRED_COLUMNS if c not in header]
+    required = REQUIRED_COLUMNS if "kind" in header else (*REQUIRED_COLUMNS, *CHOICE_COLUMNS)
+    missing = [c for c in required if c not in header]
     if missing:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -178,16 +200,31 @@ def parse_questions_csv(db: Session, org_id: uuid.UUID, content: str) -> list[Im
         if not any(cell.values()):
             continue  # blank line
         errors: list[str] = []
+        kind_text = (cell.get("kind") or "choice").lower()
+        if kind_text not in {k.value for k in QuestionKind}:
+            errors.append("kind: write either choice or written")
+        written = kind_text == QuestionKind.WRITTEN
         options = [cell.get(f"option_{i}", "") for i in range(1, MAX_OPTIONS + 1)]
         while options and not options[-1]:
             options.pop()
         if any(not o for o in options):
             errors.append("options: fill the options in order, without gaps")
         correct: int | None = None
-        try:
-            correct = int(cell.get("correct", ""))
-        except ValueError:
-            errors.append("correct: give the number of the correct option, for example 2")
+        if written:
+            # A written question has no correct answer; `correct` is left out, not zero.
+            if cell.get("correct"):
+                errors.append("correct: a written question has no correct option")
+        else:
+            try:
+                correct = int(cell.get("correct", ""))
+            except ValueError:
+                errors.append("correct: give the number of the correct option, for example 2")
+        max_words: int | None = None
+        if cell.get("max_words"):
+            try:
+                max_words = int(cell["max_words"])
+            except ValueError:
+                errors.append("max_words: must be a whole number")
         marks = 1
         if cell.get("marks"):
             try:
@@ -195,15 +232,18 @@ def parse_questions_csv(db: Session, org_id: uuid.UUID, content: str) -> list[Im
             except ValueError:
                 errors.append("marks: must be a whole number")
         question: QuestionIn | None = None
-        if not errors and correct is not None:
+        if not errors and (written or correct is not None):
             try:
                 question = QuestionIn.model_validate(
                     {
                         "topic": cell.get("topic", ""),
+                        "kind": kind_text,
                         "difficulty": (cell.get("difficulty") or "medium").lower(),
                         "stem": cell.get("stem", ""),
-                        "options": options,
-                        "correct_index": correct - 1,
+                        "options": [] if written else options,
+                        "correct_index": None if correct is None else correct - 1,
+                        "guidance": cell.get("guidance", "") if written else "",
+                        "max_words": max_words,
                         "marks": marks,
                     }
                 )
