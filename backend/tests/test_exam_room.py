@@ -554,7 +554,9 @@ def test_a_return_racing_the_sweep_ends_one_way_only(hr, app_client, db):
     from tests.test_exam_sittings import _together
 
     _exam, s = _running(hr, app_client.app, RULE)
-    _away(s)
+    # Hiding the page, not leaving full screen: only an absence that can still end the
+    # sitting has a sweep for a return to race.
+    _away(s, "hidden")
     _age_away(db, 11)  # past the 10 seconds, still inside the network slack
     es = _sitting(db)
     out = _together(
