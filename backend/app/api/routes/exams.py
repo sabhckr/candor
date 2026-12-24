@@ -19,6 +19,8 @@ from app.schemas.exams import (
     ExamIn,
     ExamOut,
     ExamSummaryOut,
+    QuestionDeleteIn,
+    QuestionDeleteOut,
     QuestionImportIn,
     QuestionImportOut,
     QuestionIn,
@@ -152,6 +154,31 @@ def update_question(
         _audit(db, ctx, "question.revised", "question", q.id, version=q.version)
         db.commit()
     return svc.question_out(q)
+
+
+@router.post("/questions/delete", response_model=QuestionDeleteOut)
+def delete_questions(
+    body: QuestionDeleteIn, ctx: StaffContext = HR, db: Session = Depends(get_db)
+) -> QuestionDeleteOut:
+    """Take questions out of the bank in one go, selected or all of them.
+
+    A question nobody has sat is deleted outright. One that an exam pins or a candidate was
+    served is archived instead: a past exam and its report must keep the question it
+    actually asked, so there is no way to make an old report unreadable from here. The
+    reply says which happened to how many, and returns the ones that were archived.
+    """
+    deleted, archived = svc.delete_questions(db, ctx.user.org_id, body.ids)
+    for q in deleted:
+        _audit(db, ctx, "question.deleted", "question", q.id, topic=q.topic)
+    for q in archived:
+        _audit(db, ctx, "question.archived", "question", q.id)
+    if deleted or archived:
+        db.commit()
+    return QuestionDeleteOut(
+        deleted=len(deleted),
+        archived=len(archived),
+        archived_questions=[svc.question_out(q) for q in archived],
+    )
 
 
 def _set_archived(

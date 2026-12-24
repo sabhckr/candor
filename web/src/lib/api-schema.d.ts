@@ -383,6 +383,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/questions/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete Questions
+         * @description Take questions out of the bank in one go, selected or all of them.
+         *
+         *     A question nobody has sat is deleted outright. One that an exam pins or a candidate was
+         *     served is archived instead: a past exam and its report must keep the question it
+         *     actually asked, so there is no way to make an old report unreadable from here. The
+         *     reply says which happened to how many, and returns the ones that were archived.
+         */
+        post: operations["delete_questions_api_questions_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/questions/{question_id}/archive": {
         parameters: {
             query?: never;
@@ -3482,6 +3507,30 @@ export interface components {
          * @enum {string}
          */
         Provenance: "detected" | "ai_description" | "needs_verification" | "human";
+        /**
+         * QuestionDeleteIn
+         * @description Which questions to take out of the bank. Ids that are not this org's are ignored.
+         */
+        QuestionDeleteIn: {
+            /** Ids */
+            ids: string[];
+        };
+        /**
+         * QuestionDeleteOut
+         * @description What happened to them. A question nobody has sat is gone; one an exam pins or a
+         *     candidate was served is archived instead, so past reports keep what was asked.
+         */
+        QuestionDeleteOut: {
+            /** Deleted */
+            deleted: number;
+            /** Archived */
+            archived: number;
+            /**
+             * Archived Questions
+             * @default []
+             */
+            archived_questions: components["schemas"]["QuestionOut"][];
+        };
         /** QuestionImportIn */
         QuestionImportIn: {
             /** Content */
@@ -4866,6 +4915,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuestionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_questions_api_questions_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionDeleteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionDeleteOut"];
                 };
             };
             /** @description Validation Error */

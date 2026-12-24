@@ -534,6 +534,21 @@ class BackIn(BaseModel):
     acknowledged: bool = False
 
 
+class QuestionDeleteIn(BaseModel):
+    """Which questions to take out of the bank. Ids that are not this org's are ignored."""
+
+    ids: Annotated[list[uuid.UUID], Field(min_length=1, max_length=500)]
+
+
+class QuestionDeleteOut(BaseModel):
+    """What happened to them. A question nobody has sat is gone; one an exam pins or a
+    candidate was served is archived instead, so past reports keep what was asked."""
+
+    deleted: int
+    archived: int
+    archived_questions: list[QuestionOut] = []
+
+
 class ResitRequestIn(BaseModel):
     note: Annotated[str, StringConstraints(max_length=1000)] = ""
 

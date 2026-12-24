@@ -9,11 +9,20 @@ from collections import Counter
 
 from fastapi import HTTPException, status
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import delete as sql_delete
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.db import utcnow
-from app.models import Exam, ExamQuestion, Job, Question, QuestionVersion, User
+from app.models import (
+    Exam,
+    ExamQuestion,
+    ExamSession,
+    Job,
+    Question,
+    QuestionVersion,
+    User,
+)
 from app.models.enums import QuestionKind, QuestionSelection
 from app.schemas.exams import (
     MAX_IMPORT_ROWS,
@@ -29,6 +38,76 @@ from app.schemas.exams import (
 )
 
 # ------------------------------------------------------------------ questions
+
+
+def versions_in_use(db: Session, version_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+    """Which of these question versions something still points at: pinned to an exam, or
+    served to a candidate in a sitting. A version in use can never be deleted."""
+    if not version_ids:
+        return set()
+    used = set(
+        db.scalars(
+            select(ExamQuestion.question_version_id).where(
+                ExamQuestion.question_version_id.in_(version_ids)
+            )
+        )
+    )
+    # `served` is a JSON list of what each sitting was actually asked, which is the only
+    # record for an exam that draws its questions by topic rather than pinning them. There
+    # is no portable way to look inside it in SQL, so the lists are read and compared here.
+    wanted = {str(v) for v in version_ids}
+    for served in db.scalars(select(ExamSession.served)):
+        for item in served or []:
+            got = item.get("version_id")
+            if got in wanted:
+                used.add(uuid.UUID(got))
+    return used
+
+
+def delete_questions(
+    db: Session, org_id: uuid.UUID, question_ids: list[uuid.UUID]
+) -> tuple[list[Question], list[Question]]:
+    """Take questions out of the bank, and say which were deleted and which were archived.
+
+    A question nobody has sat is deleted outright, versions and all: nothing points at it,
+    so nothing is lost. One that an exam pins or a candidate was served is archived
+    instead, because a past exam and its report must keep what was actually asked. Ids
+    that are not this org's, or not questions at all, are ignored.
+    """
+    if not question_ids:
+        return [], []
+    questions = list(
+        db.scalars(
+            select(Question).where(Question.org_id == org_id, Question.id.in_(question_ids))
+        )
+    )
+    if not questions:
+        return [], []
+    mine = {q.id for q in questions}
+    versions = list(
+        db.scalars(select(QuestionVersion).where(QuestionVersion.question_id.in_(mine)))
+    )
+    used_versions = versions_in_use(db, {v.id for v in versions})
+    used_questions = {v.question_id for v in versions if v.id in used_versions}
+
+    deleted = [q for q in questions if q.id not in used_questions]
+    archived = [q for q in questions if q.id in used_questions]
+
+    for q in archived:
+        if q.archived_at is None:
+            q.archived_at = utcnow()
+            q.updated_at = utcnow()
+
+    if deleted:
+        gone = {q.id for q in deleted}
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            # The append-only guard on question_versions lets a delete through only while
+            # this is set, and only for this transaction. Nothing above it has changed: the
+            # versions being removed were just checked to have nothing pointing at them.
+            db.execute(text("SET LOCAL candor.delete_unused_questions = 'on'"))
+        db.execute(sql_delete(QuestionVersion).where(QuestionVersion.question_id.in_(gone)))
+        db.execute(sql_delete(Question).where(Question.id.in_(gone)))
+    return deleted, archived
 
 
 def current_version(q: Question) -> QuestionVersion:

@@ -19,10 +19,19 @@ export function QuestionBankPage() {
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<Question | "new" | null>(null);
   const [importing, setImporting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [done, setDone] = useState("");
 
   const load = useCallback(() => {
     api<Question[]>(`/api/questions?include_archived=${showArchived}`)
-      .then(setQuestions)
+      .then((qs) => {
+        setQuestions(qs);
+        // Never keep a tick on a question that is no longer listed: what is deleted is
+        // only ever what is on screen and ticked.
+        setSelected((was) => new Set([...was].filter((id) => qs.some((q) => q.id === id))));
+      })
       .catch((e: Error) => setError(e.message));
   }, [showArchived]);
   useEffect(load, [load]);
@@ -32,6 +41,42 @@ export function QuestionBankPage() {
 
   if (!canManageHiring(session)) {
     return <p className="text-sm text-muted">The question bank is available to HR and admins.</p>;
+  }
+
+  const chosen = shown.filter((q) => selected.has(q.id));
+  const allShown = shown.length > 0 && chosen.length === shown.length;
+
+  function toggle(id: string) {
+    setDone("");
+    setSelected((was) => {
+      const next = new Set(was);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setDone("");
+    setSelected(allShown ? new Set() : new Set(shown.map((q) => q.id)));
+  }
+
+  async function deleteSelected() {
+    setError("");
+    setDeleting(true);
+    try {
+      const r = await api<DeleteResult>("/api/questions/delete", {
+        method: "POST",
+        body: { ids: [...selected] },
+      });
+      setConfirming(false);
+      setSelected(new Set());
+      setDone(summarise(r));
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not delete");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function setArchived(q: Question, archived: boolean) {
@@ -89,7 +134,27 @@ export function QuestionBankPage() {
           Show archived
         </label>
         {questions && <span className="text-muted">{shown.length} {shown.length === 1 ? "question" : "questions"}</span>}
+        {shown.length > 0 && (
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={allShown}
+              ref={(el) => {
+                if (el) el.indeterminate = chosen.length > 0 && !allShown;
+              }}
+              onChange={toggleAll}
+              className="accent-[var(--color-accent)]"
+            />
+            Select all
+          </label>
+        )}
+        {chosen.length > 0 && (
+          <Button variant="danger" className="px-3 py-1" onClick={() => setConfirming(true)}>
+            Delete {chosen.length} selected
+          </Button>
+        )}
       </div>
+      {done && <p role="status" className="rounded-xl border border-line bg-ok-soft px-4 py-3 text-sm">{done}</p>}
       {questions === null ? (
         <p className="text-sm text-muted">Loading…</p>
       ) : shown.length === 0 ? (
@@ -97,8 +162,18 @@ export function QuestionBankPage() {
       ) : (
         <ul className="space-y-3">
           {shown.map((q) => (
-            <li key={q.id} className="card p-5">
+            <li key={q.id} className={`card p-5 ${selected.has(q.id) ? "ring-2 ring-accent" : ""}`}>
               <div className="flex flex-wrap items-center gap-2 text-xs">
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={selected.has(q.id)}
+                    onChange={() => toggle(q.id)}
+                    className="accent-[var(--color-accent)]"
+                    aria-label={`Select: ${q.stem}`}
+                  />
+                  <span className="sr-only">Select this question</span>
+                </label>
                 <Badge tone="accent">{q.topic}</Badge>
                 <Badge>{q.difficulty}</Badge>
                 <span className="text-muted">{q.marks} {q.marks === 1 ? "mark" : "marks"} · version {q.version}</span>
@@ -123,6 +198,57 @@ export function QuestionBankPage() {
           ))}
         </ul>
       )}
+      {confirming && (
+        <ConfirmDelete
+          count={chosen.length}
+          busy={deleting}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => void deleteSelected()}
+        />
+      )}
+    </div>
+  );
+}
+
+type DeleteResult = { deleted: number; archived: number };
+
+function summarise({ deleted, archived }: DeleteResult): string {
+  const parts: string[] = [];
+  if (deleted) parts.push(`${deleted} ${deleted === 1 ? "question was" : "questions were"} deleted`);
+  if (archived) {
+    parts.push(
+      `${archived} ${archived === 1 ? "was" : "were"} archived instead, because a past exam or sitting used ${archived === 1 ? "it" : "them"}`,
+    );
+  }
+  return parts.length ? `${parts.join(", and ")}.` : "Nothing to delete.";
+}
+
+/** Deleting cannot be undone, so it is said plainly once before it happens. */
+function ConfirmDelete({
+  count,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  count: number;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div role="alertdialog" aria-modal="true" aria-labelledby="del-title" className="fade-in fixed inset-0 z-40 grid place-items-center bg-ink/70 p-5 backdrop-blur-sm">
+      <div className="pop-in card w-full max-w-md space-y-4 p-7">
+        <h2 id="del-title" className="font-display text-2xl">Delete {count} {count === 1 ? "question" : "questions"}?</h2>
+        <p className="text-sm text-ink-2">
+          A question no candidate has sat is deleted for good and cannot be brought back.
+          One that an exam uses, or that a candidate was served, is archived instead, so
+          past exams and reports keep the question they asked.
+        </p>
+        <div className="flex flex-wrap justify-end gap-3">
+          <Button variant="secondary" onClick={onCancel}>Cancel</Button>
+          <Button variant="danger" busy={busy} autoFocus onClick={onConfirm}>Delete</Button>
+        </div>
+      </div>
     </div>
   );
 }
