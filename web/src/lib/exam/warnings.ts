@@ -13,7 +13,12 @@ import type { AwayReason } from "./presence.ts";
 
 /** Sent as a number: event details are numbers only (backend exam_labels.WARNING_WORDS). */
 export const WARNING = { not_visible: 1, left: 2, camera: 3, looking: 4, talking: 5 } as const;
-export type StrictReason = "not_visible" | "left" | "camera";
+/** What the watcher below can raise, and report as a number. */
+export type WatchedStrictReason = "not_visible" | "left" | "camera";
+/** Everything the strict warning can show. "fullscreen" is raised by the server, not here:
+ * leaving full screen holds the exam until the candidate confirms the warning, and the
+ * server records it, so the page never reports it as a number. */
+export type StrictReason = WatchedStrictReason | "fullscreen";
 export type FocusReason = "looking" | "talking";
 export type WarningView = { strict: StrictReason | null; focus: FocusReason | null };
 
@@ -27,7 +32,7 @@ type Report = (type: "warning_strict" | "warning_focus" | "warning_over", detail
 
 export class WarningDesk {
   private view: WarningView = { strict: null, focus: null };
-  private away: { reason: StrictReason; since: number; reported: boolean } | null = null;
+  private away: { reason: WatchedStrictReason; since: number; reported: boolean } | null = null;
   private focusOn = new Set<FocusReason>();
   private focusSince = 0;
   private report: Report;
@@ -81,7 +86,7 @@ export class WarningDesk {
     if (a?.reported) this.report("warning_over", { reason: WARNING[a.reason], duration_ms: Math.max(0, Math.round(atMs - a.since)) });
   }
 
-  private strict(reason: StrictReason): void {
+  private strict(reason: WatchedStrictReason): void {
     this.report("warning_strict", { reason: WARNING[reason] });
     this.set({ strict: reason });
   }

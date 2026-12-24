@@ -510,13 +510,16 @@ def returned(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """The candidate is back in the exam. In time, the questions return; too late, the
-    sitting has already ended and the reply says so."""
+    sitting has already ended and the reply says so. After an absence that only warns, the
+    questions return only once the candidate has confirmed the warning."""
     iv, es = _sitting(sess, db)
     _require_rule(iv)
     _limit("back", es.id, 120)
     exam_runtime.enforce(db, es)
     if es.state in RUNNING:
-        exam_runtime.mark_back(db, es, client_event_id=body.event_id)
+        exam_runtime.mark_back(
+            db, es, client_event_id=body.event_id, acknowledged=body.acknowledged
+        )
     db.commit()
     return _clock_reply(es)
 

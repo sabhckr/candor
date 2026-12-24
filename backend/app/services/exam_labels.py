@@ -135,6 +135,7 @@ WARNING_WORDS: dict[int, str] = {
     3: "camera or microphone stopped",
     4: "looking away from the screen",
     5: "talking or sound nearby",
+    6: "left full screen",
 }
 
 # One template per event type. `{dur}`, `{q}` and `{times}` are filled from the details.

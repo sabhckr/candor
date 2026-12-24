@@ -1193,7 +1193,8 @@ export interface paths {
         /**
          * Returned
          * @description The candidate is back in the exam. In time, the questions return; too late, the
-         *     sitting has already ended and the reply says so.
+         *     sitting has already ended and the reply says so. After an absence that only warns, the
+         *     questions return only once the candidate has confirmed the warning.
          */
         post: operations["returned_api_candidate_exam_back_post"];
         delete?: never;
@@ -2143,6 +2144,11 @@ export interface components {
         BackIn: {
             /** Event Id */
             event_id: string;
+            /**
+             * Acknowledged
+             * @default false
+             */
+            acknowledged: boolean;
         };
         /** BrowserResult */
         BrowserResult: {

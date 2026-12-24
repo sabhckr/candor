@@ -114,11 +114,11 @@ export function ExamRoom({
     camera: group && !waived.includes("device_check"),
     microphone: group && !waived.includes("device_check"),
   };
-  const [away, setAway] = useState<{ reason: AwayReason; until: number } | null>(null);
+  const [away, setAway] = useState<{ reason: AwayReason; until: number; warningOnly: boolean } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [roomStatus, setRoomStatus] = useState<RoomStatus>("connecting");
   const [devices, setDevices] = useState({ camera: true, microphone: true });
-  const awayRef = useRef<{ reason: AwayReason; until: number } | null>(null);
+  const awayRef = useRef<{ reason: AwayReason; until: number; warningOnly: boolean } | null>(null);
   // What the page holds right now. The screen is filled in when the exam starts below.
   const media = useRef({ screen: false, camera: !needs.camera, microphone: !needs.microphone });
   // The camera and microphone count only once the room has opened them (or given up), so
@@ -149,10 +149,16 @@ export function ExamRoom({
     setRemaining(countdown.current.remainingMs());
     setPaused(clock.paused);
     setNeedsExaminer(Boolean(clock.needs_examiner));
-    const next =
-      clock.away_reason && typeof clock.away_remaining_ms === "number"
-        ? { reason: clock.away_reason as AwayReason, until: Date.now() + clock.away_remaining_ms }
-        : null;
+    // A warn-only absence (leaving full screen) has no countdown: there is a strict warning
+    // to confirm instead, and `away_until` is null.
+    const warningOnly = Boolean(clock.away_warning_only);
+    const next = clock.away_reason
+      ? {
+          reason: clock.away_reason as AwayReason,
+          until: typeof clock.away_remaining_ms === "number" ? Date.now() + clock.away_remaining_ms : 0,
+          warningOnly,
+        }
+      : null;
     awayRef.current = next;
     setAway(next);
   }, []);
@@ -273,7 +279,7 @@ export function ExamRoom({
           .finally(() => {
             inflight.current = false;
           });
-      } else if (!reason && isAway) {
+      } else if (!reason && isAway && !awayRef.current?.warningOnly) {
         inflight.current = true;
         api<Beat>("/api/candidate/exam/back", { method: "POST", body: { event_id: eventId() } })
           .then(async (b) => {
@@ -301,6 +307,31 @@ export function ExamRoom({
     if (needs.fullscreen && document.fullscreenElement === null) await enterFullscreen();
     window.focus();
     check.current();
+  }
+
+  /** Confirming the strict warning that leaving full screen raised: put back what is
+   * missing, then tell the server the warning was read. The exam carries on; it was never
+   * going to end. */
+  async function confirmAbsenceWarning() {
+    setError("");
+    setBusy(true);
+    try {
+      // Full screen first: the browser allows it only straight after the click.
+      if (needs.fullscreen && document.fullscreenElement === null) await enterFullscreen();
+      window.focus();
+      const b = await api<Beat>("/api/candidate/exam/back", {
+        method: "POST",
+        body: { event_id: eventId(), acknowledged: true },
+      });
+      if (!b.clock) return finish();
+      applyClock(b.clock);
+      if (questions.length === 0) await reloadPaper();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) finish();
+      else setError(e instanceof Error ? e.message : "Could not carry on. Try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   /** The strict warning's button: do what is missing, then carry on. */
@@ -839,7 +870,11 @@ export function ExamRoom({
 
       {warning.strict && !paused && <StrictWarning reason={warning.strict} onContinue={() => void answerWarning()} />}
 
-      {rule && away && (
+      {away?.warningOnly && !paused && (
+        <StrictWarning reason="fullscreen" busy={busy} error={error} onContinue={() => void confirmAbsenceWarning()} />
+      )}
+
+      {rule && away && !away.warningOnly && (
         <AwayOverlay
           reason={away.reason}
           seconds={secondsLeft(away.until, nowMs)}

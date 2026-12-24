@@ -529,6 +529,9 @@ class AwayIn(BaseModel):
 
 class BackIn(BaseModel):
     event_id: EventId
+    # The candidate has read and confirmed the strict warning. Required to return from an
+    # absence that only warns, so the warning cannot be clicked past or ignored.
+    acknowledged: bool = False
 
 
 class ResitRequestIn(BaseModel):

@@ -167,7 +167,9 @@ def clock(es: ExamSession, now: datetime | None = None) -> dict[str, Any]:
         paused_ms = max(0, int((now - as_utc(es.paused_at)).total_seconds() * 1000))
     left = max(0, _allowance_left_ms(es) - paused_ms)
     away_until = None
-    if es.away_since is not None:
+    # A warn-only absence has no countdown: it cannot run out, so the page must not show
+    # one. The candidate confirms the warning and carries on.
+    if es.away_since is not None and not warn_only(es.away_reason):
         away_until = as_utc(es.away_since) + timedelta(seconds=_grace_s())
     return {
         "server_now": now,
@@ -180,6 +182,8 @@ def clock(es: ExamSession, now: datetime | None = None) -> dict[str, Any]:
         "needs_examiner": es.paused_at is not None and left == 0 and not es.continue_allowed,
         # The 10-second return rule: set while the candidate is away from the exam.
         "away_reason": es.away_reason if es.away_since is not None else None,
+        # True while the absence only warns: there is a warning to confirm, not a countdown.
+        "away_warning_only": es.away_since is not None and warn_only(es.away_reason),
         "away_until": away_until,
         "away_remaining_ms": None
         if away_until is None
@@ -194,7 +198,9 @@ def enforce(db: Session, es: ExamSession, now: datetime | None = None) -> bool:
         return False
     now = now or utcnow()
     deadline = effective_deadline(es, now)
-    if es.away_since is not None:
+    # A warn-only absence never runs out: the sitting waits, under its own clock, for the
+    # candidate to confirm the warning. Only the exam's own deadline can end it.
+    if es.away_since is not None and not warn_only(es.away_reason):
         away_end = as_utc(es.away_since) + timedelta(seconds=_grace_s())
         enforce_at = away_end + timedelta(seconds=get_settings().exam_exit_network_slack_seconds)
         # Whichever came first decides: the exam's own end, or the end of the 10 seconds
@@ -513,6 +519,18 @@ def heartbeat(db: Session, es: ExamSession) -> None:
 # ------------------------------------------------------------------ the 10-second return rule
 
 AWAY_REASONS = ("fullscreen", "hidden", "focus", "screen_share", "camera", "microphone")
+# Leaving for one of these never ends a sitting. The candidate is shown a strict warning,
+# the absence is a red flag on the record, and the exam carries on once they confirm it.
+# Only leaving full screen: ending the exam punished a slip of the hand as hard as anything
+# else, and a warning the candidate has to acknowledge says more. Hiding the page, losing
+# focus or stopping a shared screen still run the return rule as before.
+WARN_ONLY_REASONS = ("fullscreen",)
+# The warning word for it, from exam_labels.WARNING_WORDS.
+WARNING_LEFT_FULLSCREEN = 6
+
+
+def warn_only(reason: str | None) -> bool:
+    return reason in WARN_ONLY_REASONS
 
 
 # The agreement promises 10 seconds, word for word, so this is not a setting.
@@ -595,19 +613,36 @@ def mark_away(
         db,
         es,
         "left_exam",
-        {"reason": reason, "grace_s": _grace_s(), "client_event_id": client_event_id},
+        {"reason": reason, "grace_s": 0 if warn_only(reason) else _grace_s(),
+         "client_event_id": client_event_id},
         client_at=client_at,
     )
+    if warn_only(reason):
+        # A red flag on the record, and an alert to the examiner, the moment it happens.
+        # `reason` is the number from exam_labels.WARNING_WORDS, as every warning uses.
+        record_event(db, es, "warning_strict", {"reason": WARNING_LEFT_FULLSCREEN})
     notify(db, es, "exam_clock_changed")
 
 
-def mark_back(db: Session, es: ExamSession, *, client_event_id: str | None = None) -> None:
+def mark_back(
+    db: Session,
+    es: ExamSession,
+    *,
+    client_event_id: str | None = None,
+    acknowledged: bool = False,
+) -> None:
     """The candidate is back in the exam in time: the questions return. Refused while the
-    screen share the exam needs is still stopped, and too late once the time is up."""
+    screen share the exam needs is still stopped, too late once the time is up, and, for an
+    absence that only warns, until the candidate has confirmed the warning."""
     if es.state != S.ACTIVE or es.away_since is None:
         return
     if enforce(db, es):
         return
+    if warn_only(es.away_reason) and not acknowledged:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "read the warning and confirm it to carry on with the exam",
+        )
     if screen_stopped_now(db, es):
         raise HTTPException(
             status.HTTP_409_CONFLICT, "share your entire screen again to return to the exam"
@@ -639,6 +674,14 @@ def mark_back(db: Session, es: ExamSession, *, client_event_id: str | None = Non
         "returned_to_exam",
         {"reason": reason, "duration_ms": away_ms, "client_event_id": client_event_id},
     )
+    if warn_only(reason):
+        # Who confirmed what, and how long the exam was not in front of them.
+        record_event(
+            db,
+            es,
+            "warning_over",
+            {"reason": WARNING_LEFT_FULLSCREEN, "duration_ms": away_ms},
+        )
     notify(db, es, "exam_clock_changed")
 
 

@@ -10,6 +10,9 @@ export interface ServerClock {
   /** The 10-second return rule: set while the candidate is away from the exam. */
   away_reason?: string | null;
   away_remaining_ms?: number | null;
+  /** True while the absence only warns (leaving full screen): a warning to confirm, not a
+   * countdown that can end the sitting. */
+  away_warning_only?: boolean;
 }
 
 export class Countdown {

@@ -102,8 +102,11 @@ def _away(s: Sitter, reason: str = "fullscreen") -> Any:
     return s.post("/api/candidate/exam/away", {"reason": reason, "event_id": uuid.uuid4().hex})
 
 
-def _back(s: Sitter) -> Any:
-    return s.post("/api/candidate/exam/back", {"event_id": uuid.uuid4().hex})
+def _back(s: Sitter, acknowledged: bool = True) -> Any:
+    return s.post(
+        "/api/candidate/exam/back",
+        {"event_id": uuid.uuid4().hex, "acknowledged": acknowledged},
+    )
 
 
 def _age_away(db: Any, seconds: int) -> None:
@@ -291,10 +294,10 @@ def test_examiner_token_is_hr_only_and_org_scoped(hr, app_client, livekit_on, db
 def test_leaving_hides_the_questions_and_coming_back_in_time_restores_them(hr, app_client, db):
     _exam, s = _running(hr, app_client.app, RULE)
     assert s.answer(0, 1).status_code == 204
-    r = _away(s, "fullscreen")
+    r = _away(s, "hidden")
     assert r.status_code == 200
     clock = r.json()["clock"]
-    assert clock["away_reason"] == "fullscreen" and 0 < clock["away_remaining_ms"] <= 10_000
+    assert clock["away_reason"] == "hidden" and 0 < clock["away_remaining_ms"] <= 10_000
     assert s.get("/api/candidate/exam/paper").json()["questions"] == []
     assert s.answer(1, 1).status_code == 409
     # A second report while away does not restart the countdown.
@@ -307,6 +310,54 @@ def test_leaving_hides_the_questions_and_coming_back_in_time_restores_them(hr, a
     assert s.answer(1, 1).status_code == 204
     types = [e.type for e in db.scalars(select(SessionEvent).order_by(SessionEvent.id))]
     assert types.count("left_exam") == 1 and "returned_to_exam" in types
+
+
+def test_leaving_full_screen_warns_and_never_ends_it(hr, app_client, db):
+    """Leaving full screen is a red flag and a strict warning, not the end of the exam. The
+    candidate confirms the warning and carries on, however long they were out."""
+    _exam, s = _running(hr, app_client.app, RULE)
+    assert s.answer(0, 1).status_code == 204
+    r = _away(s, "fullscreen")
+    assert r.status_code == 200
+    clock = r.json()["clock"]
+    # A warning to confirm, not a countdown that can run out.
+    assert clock["away_reason"] == "fullscreen"
+    assert clock["away_warning_only"] is True
+    assert clock["away_until"] is None and clock["away_remaining_ms"] is None
+    # The questions are still withheld until the warning is confirmed.
+    assert s.get("/api/candidate/exam/paper").json()["questions"] == []
+    assert s.answer(1, 1).status_code == 409
+
+    # Long enough to have ended the sitting under the return rule. It does not.
+    _age_away(db, 600)
+    assert exam_runtime.sweep(db) is not None
+    db.commit()
+    assert _sitting(db).state == ExamState.ACTIVE
+
+    # The warning cannot be skipped: returning without confirming it is refused.
+    assert _back(s, acknowledged=False).status_code == 409
+    assert _sitting(db).away_since is not None
+
+    # Confirmed: the questions and the saved answer come back.
+    assert _back(s).json()["clock"]["away_reason"] is None
+    paper = s.get("/api/candidate/exam/paper").json()
+    assert len(paper["questions"]) == 4 and paper["answers"] == {"0": 1}
+    assert s.answer(1, 1).status_code == 204
+
+    types = [e.type for e in db.scalars(select(SessionEvent).order_by(SessionEvent.id))]
+    assert types.count("warning_strict") == 1, "the examiner is alerted the moment it happens"
+    assert types.count("warning_over") == 1, "and told when the candidate confirmed it"
+    assert "returned_to_exam" in types
+
+
+def test_leaving_full_screen_again_warns_again(hr, app_client, db):
+    _exam, s = _running(hr, app_client.app, RULE)
+    for _ in range(3):
+        assert _away(s, "fullscreen").status_code == 200
+        assert _back(s).status_code == 200
+    types = [e.type for e in db.scalars(select(SessionEvent))]
+    assert types.count("warning_strict") == 3, "every exit is flagged, not just the first"
+    assert _sitting(db).state == ExamState.ACTIVE
 
 
 def test_not_coming_back_ends_the_sitting_with_answers_kept(hr, app_client, db):
@@ -396,7 +447,9 @@ def test_unknown_away_reason_is_refused(hr, app_client):
 
 def _terminated(hr: Staff, app: Any, db: Any) -> tuple[dict[str, Any], Sitter]:
     exam, s = _running(hr, app, RULE)
-    _away(s)
+    # Hiding the page still runs the return rule. Leaving full screen only warns, so it
+    # can no longer end a sitting (see test_leaving_full_screen_warns_and_never_ends_it).
+    _away(s, "hidden")
     _age_away(db, 30)
     exam_runtime.sweep(db)
     db.commit()
@@ -588,7 +641,7 @@ def test_an_ended_sitting_is_removed_from_the_media_room(hr, app_client, livekit
     exam, s = _running(hr, app_client.app, ROOM)
     es = _sitting(db)
     assert removed == []
-    _away(s)
+    _away(s, "hidden")
     _age_away(db, 30)
     exam_runtime.sweep(db)
     db.commit()
