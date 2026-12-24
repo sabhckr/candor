@@ -96,8 +96,9 @@ export function QuestionBankPage() {
           <p className="eyebrow">Written exams</p>
           <h1 className="mt-1 font-display text-4xl">Question bank</h1>
           <p className="mt-2 max-w-xl text-sm text-ink-2">
-            Multiple-choice questions grouped by topic, reused across exams. Editing a question
-            adds a new version; exams keep the version they were built with until you update them.
+            Questions grouped by topic, reused across exams: multiple choice, marked by the
+            server, and written answers, marked by a person. Editing a question adds a new
+            version; exams keep the version they were built with until you update them.
           </p>
         </div>
         {!editing && !importing && (
@@ -177,6 +178,8 @@ export function QuestionBankPage() {
                 <Badge tone="accent">{q.topic}</Badge>
                 <Badge>{q.difficulty}</Badge>
                 <span className="text-muted">{q.marks} {q.marks === 1 ? "mark" : "marks"} · version {q.version}</span>
+                {q.kind === "written" && <Badge>Written</Badge>}
+                {q.time_limit_seconds != null && <Badge>{q.time_limit_seconds}s to answer</Badge>}
                 {q.archived && <Badge tone="warn">Archived</Badge>}
                 <span className="ml-auto flex gap-1">
                   {!q.archived && <Button variant="ghost" className="px-2 py-1" onClick={() => setEditing(q)}>Edit</Button>}

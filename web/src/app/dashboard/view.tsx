@@ -90,7 +90,10 @@ function InterviewTable({ title, rows, loading, empty }: { title: string; rows: 
   return (
     <section aria-labelledby={`t-${title}`}>
       <h2 id={`t-${title}`} className="eyebrow mb-3">{title}</h2>
-      <div className="card overflow-hidden">
+      {/* `overflow-x-auto` rather than `hidden`: on a narrow window the table scrolls
+          sideways inside its own card instead of running off the page, where the last
+          columns could not be reached at all. */}
+      <div className="card overflow-x-auto">
         {loading ? (
           <p className="p-6 text-sm text-muted" aria-busy="true">Loading interviews…</p>
         ) : rows.length === 0 ? (

@@ -630,11 +630,17 @@ export function ExamRoom({
     window.addEventListener("online", online);
     // Closing or reloading the page while answers are still unsent would lose them.
     const beforeUnload = (e: BeforeUnloadEvent) => {
+      // Send what is still being typed before deciding whether anything is outstanding.
+      // Without this, a written answer typed in the last moment before a reload is lost,
+      // and the candidate is not even warned, because it never reached the queue.
+      typing.flush();
       if (queue.pending > 0) e.preventDefault();
     };
     window.addEventListener("beforeunload", beforeUnload);
 
     stopAll.current = () => {
+      // Anything still being typed goes now, for the same reason as in `beforeUnload`.
+      typing.flush();
       // The page is going away while the exam still runs (not by Submit or the server
       // ending it): under the return rule this is leaving the exam, so the server is told
       // at once and its countdown starts, as when the tab is hidden.

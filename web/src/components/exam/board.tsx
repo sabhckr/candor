@@ -240,15 +240,27 @@ export function ExamBoard() {
             <table className="w-full min-w-[78rem] text-left text-sm">
               <thead className="text-xs uppercase text-muted">
                 <tr>
-                  {["Candidate", "Session", "Status", "Consent", "Email approval", "Identity", "Screen", "Full screen", "Connection", "Focus changes", "Last event", "Started", "Ended", "Result", ""].map((h) => (
-                    <th key={h} scope="col" className="whitespace-nowrap px-3 py-2 font-semibold">{h}</th>
+                  {["Candidate", "Session", "Status", "Consent", "Email approval", "Identity", "Screen", "Full screen", "Connection", "Focus changes", "Last event", "Started", "Ended", "Result", ""].map((h, i) => (
+                    <th
+                      key={h}
+                      scope="col"
+                      className={cx(
+                        "whitespace-nowrap px-3 py-2 font-semibold",
+                        // Fifteen columns do not fit a narrow window, so the table scrolls
+                        // sideways and the candidate stays in view: without this you lose
+                        // track of whose row you are reading.
+                        i === 0 && "sticky left-0 z-10 bg-surface",
+                      )}
+                    >
+                      {h}
+                    </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {shown.map((r) => (
                   <tr key={r.session_id} className="border-t border-line align-top">
-                    <th scope="row" className="px-3 py-2 font-normal">
+                    <th scope="row" className="sticky left-0 z-10 bg-surface px-3 py-2 font-normal">
                       <Link href={`/dashboard/exams/sittings/${r.session_id}`} className="font-medium hover:underline">{r.candidate_name}</Link>
                       <span className="block text-xs text-muted">{r.candidate_email}</span>
                       <span className="block text-xs text-muted tabular" title="Candidate id">{r.candidate_id.slice(0, 8)}</span>

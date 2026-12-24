@@ -35,18 +35,21 @@ function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-20 border-b border-line bg-paper/90 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-6xl items-center gap-8 px-5">
+        {/* One row on a laptop. On a narrow window it wraps rather than running off the
+            side, and the links scroll sideways if even the wrapped row is too tight, so
+            every one of them stays reachable. */}
+        <div className="mx-auto flex min-h-14 max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-5 py-2 sm:h-14 sm:flex-nowrap sm:gap-8 sm:py-0">
           <Link href="/dashboard" aria-label="Candor home">
             <Logo />
           </Link>
-          <nav aria-label="Main" className="flex gap-1">
+          <nav aria-label="Main" className="order-last -mx-5 flex w-screen max-w-[calc(100%+2.5rem)] gap-1 overflow-x-auto px-5 sm:order-none sm:mx-0 sm:w-auto sm:max-w-none sm:overflow-visible sm:px-0">
             {nav.map((n) => (
               <Link
                 key={n.href}
                 href={n.href}
                 aria-current={n.match(path) ? "page" : undefined}
                 className={cx(
-                  "rounded-lg px-3 py-1.5 text-sm",
+                  "shrink-0 rounded-lg px-3 py-1.5 text-sm",
                   n.match(path) ? "bg-surface font-medium text-ink shadow-[var(--shadow-card)]" : "text-ink-2 hover:bg-sunken",
                 )}
               >
