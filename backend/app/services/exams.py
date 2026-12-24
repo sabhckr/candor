@@ -77,9 +77,7 @@ def delete_questions(
     if not question_ids:
         return [], []
     questions = list(
-        db.scalars(
-            select(Question).where(Question.org_id == org_id, Question.id.in_(question_ids))
-        )
+        db.scalars(select(Question).where(Question.org_id == org_id, Question.id.in_(question_ids)))
     )
     if not questions:
         return [], []

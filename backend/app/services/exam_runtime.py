@@ -398,9 +398,7 @@ def save_answer(
     if not 0 <= position < len(served):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown question")
     if question_time_up(db, es, position):
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "the time for this question has run out"
-        )
+        raise HTTPException(status.HTTP_409_CONFLICT, "the time for this question has run out")
     version = version_at(db, es, position)
     written = version.kind is QuestionKind.WRITTEN
     if written and shown_index is not None:
@@ -672,8 +670,11 @@ def mark_away(
         db,
         es,
         "left_exam",
-        {"reason": reason, "grace_s": 0 if warn_only(reason) else _grace_s(),
-         "client_event_id": client_event_id},
+        {
+            "reason": reason,
+            "grace_s": 0 if warn_only(reason) else _grace_s(),
+            "client_event_id": client_event_id,
+        },
         client_at=client_at,
     )
     if warn_only(reason):

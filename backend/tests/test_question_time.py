@@ -138,8 +138,10 @@ def test_the_limit_is_part_of_the_question_and_its_versions(hr):
     q = r.json()
     assert q["time_limit_seconds"] == 45 and q["version"] == 1
 
-    body = {**{k: q[k] for k in ("topic", "stem", "options", "correct_index")},
-            "time_limit_seconds": 90}
+    body = {
+        **{k: q[k] for k in ("topic", "stem", "options", "correct_index")},
+        "time_limit_seconds": 90,
+    }
     up = put(hr, f"/api/questions/{q['id']}", body)
     assert up.status_code == 200, up.text
     assert up.json()["time_limit_seconds"] == 90

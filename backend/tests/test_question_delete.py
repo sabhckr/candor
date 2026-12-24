@@ -103,8 +103,12 @@ def test_a_question_a_candidate_was_served_is_archived_even_when_no_exam_pins_it
             "duration_minutes": 30,
             "selection": "per_topic",
             "per_topic": {"PHP": 1},
-            "safeguards": {"fullscreen": False, "copy_block": False, "watermark": False,
-                           "email_approval": False},
+            "safeguards": {
+                "fullscreen": False,
+                "copy_block": False,
+                "watermark": False,
+                "email_approval": False,
+            },
         },
     )
     assert exam.status_code == 201, exam.text
