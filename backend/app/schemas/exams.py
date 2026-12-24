@@ -390,6 +390,9 @@ class SittingRowOut(BaseModel):
     ended_at: datetime | None
     percent: float | None
     above_pass_mark: bool | None
+    # Written answers still waiting for a person; while above zero the percentage covers
+    # part of the paper only.
+    awaiting_marking: int = 0
     decision: str | None
 
 

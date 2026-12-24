@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { Badge, Button, ErrorText } from "@/components/ui";
-import { api, type Difficulty, type Question, type QuestionImport, type QuestionIn } from "@/lib/api";
+import { api, type Difficulty, type Question, type QuestionImport, type QuestionIn, type QuestionKind } from "@/lib/api";
 import { canManageHiring, useStaffSession } from "@/lib/staff-session";
 
 const DIFFICULTIES: Difficulty[] = ["easy", "medium", "hard"];
 const MAX_OPTIONS = 6;
 const MAX_CSV_BYTES = 1_000_000;
-const CSV_HEADER = "topic,difficulty,marks,stem,option_1,option_2,option_3,option_4,option_5,option_6,correct";
+const CSV_HEADER =
+  "topic,kind,difficulty,marks,stem,option_1,option_2,option_3,option_4,option_5,option_6,correct,guidance,max_words";
 
 export function QuestionBankPage() {
   const session = useStaffSession();
@@ -138,11 +139,16 @@ function QuestionForm({
   onCancel: () => void;
 }) {
   const [topic, setTopic] = useState(question?.topic ?? "");
+  const [kind, setKind] = useState<QuestionKind>(question?.kind ?? "choice");
   const [difficulty, setDifficulty] = useState<Difficulty>(question?.difficulty ?? "medium");
   const [stem, setStem] = useState(question?.stem ?? "");
-  const [options, setOptions] = useState<string[]>(question?.options ?? ["", "", "", ""]);
+  const [options, setOptions] = useState<string[]>(question?.options?.length ? question.options : ["", "", "", ""]);
   const [correct, setCorrect] = useState(question?.correct_index ?? 0);
+  const [guidance, setGuidance] = useState(question?.guidance ?? "");
+  const [limitOn, setLimitOn] = useState(question?.max_words != null);
+  const [maxWords, setMaxWords] = useState(question?.max_words ?? 300);
   const [marks, setMarks] = useState(question?.marks ?? 1);
+  const written = kind === "written";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -150,7 +156,20 @@ function QuestionForm({
     e.preventDefault();
     setBusy(true);
     setError("");
-    const body: QuestionIn = { topic, difficulty, stem, options, correct_index: correct, marks };
+    // Each kind sends only its own fields: the server refuses a mixture.
+    const body: QuestionIn = written
+      ? {
+          topic,
+          kind,
+          difficulty,
+          stem,
+          marks,
+          guidance,
+          options: [],
+          correct_index: null,
+          max_words: limitOn ? maxWords : null,
+        }
+      : { topic, kind, difficulty, stem, options, correct_index: correct, marks, guidance: "" };
     try {
       await api(question ? `/api/questions/${question.id}` : "/api/questions", {
         method: question ? "PUT" : "POST",
@@ -177,6 +196,22 @@ function QuestionForm({
           version {question.version} until you update them.
         </p>
       )}
+      <fieldset>
+        <legend className="label">How is it answered?</legend>
+        <div className="flex flex-wrap gap-4 text-sm">
+          {(["choice", "written"] as const).map((k) => (
+            <label key={k} className="flex items-center gap-2">
+              <input type="radio" name="q-kind" value={k} checked={kind === k} onChange={() => setKind(k)} className="accent-[var(--color-accent)]" />
+              {k === "choice" ? "By choosing an option" : "In writing"}
+            </label>
+          ))}
+        </div>
+        <p className="mt-2 text-sm text-muted">
+          {written
+            ? "A person marks every written answer. Candor cannot mark one, so a sitting is not finished until someone has."
+            : "Candor marks these against the correct option."}
+        </p>
+      </fieldset>
       <div className="grid gap-4 md:grid-cols-[2fr_1fr_6rem]">
         <div>
           <label className="label" htmlFor="q-topic">Topic</label>
@@ -198,6 +233,28 @@ function QuestionForm({
         <label className="label" htmlFor="q-stem">Question</label>
         <textarea id="q-stem" className="field min-h-24" required maxLength={5000} value={stem} onChange={(e) => setStem(e.target.value)} />
       </div>
+      {written ? (
+        <div className="space-y-4">
+          <div>
+            <label className="label" htmlFor="q-guidance">
+              Mark scheme <span className="font-normal text-muted">(for whoever marks it; never shown to the candidate)</span>
+            </label>
+            <textarea id="q-guidance" className="field min-h-24" maxLength={5000} value={guidance} onChange={(e) => setGuidance(e.target.value)} placeholder="What a full-mark answer covers" />
+          </div>
+          <div className="flex flex-wrap items-end gap-4">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={limitOn} onChange={(e) => setLimitOn(e.target.checked)} className="accent-[var(--color-accent)]" />
+              Set a word limit
+            </label>
+            {limitOn && (
+              <div>
+                <label className="label" htmlFor="q-max-words">Words at most</label>
+                <input id="q-max-words" className="field w-32" type="number" min={10} max={2000} value={maxWords} onChange={(e) => setMaxWords(Number(e.target.value))} />
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
       <fieldset>
         <legend className="label">Options <span className="font-normal text-muted">(select the one correct option)</span></legend>
         <div className="space-y-2">
@@ -213,6 +270,7 @@ function QuestionForm({
           <Button type="button" variant="ghost" className="mt-2" onClick={() => setOptions((os) => [...os, ""])}>+ Add option</Button>
         )}
       </fieldset>
+      )}
       <ErrorText>{error}</ErrorText>
       <div className="flex gap-2">
         <Button type="submit" busy={busy}>Save question</Button>

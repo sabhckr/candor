@@ -4,7 +4,10 @@
 
 export interface AnswerSave {
   position: number;
+  /** A choice question: the option chosen, or null to clear it. Null for a written one. */
   option: number | null;
+  /** A written question: what the candidate wrote, or null to clear it. */
+  text?: string | null;
   event_id: string;
   client_at: string;
 }
@@ -46,8 +49,28 @@ export class SaveQueue {
 
   /** Record a choice. A newer choice for the same question replaces one still waiting. */
   set(position: number, option: number | null): AnswerSave {
-    const save = { position, option, event_id: newEventId(), client_at: this.now().toISOString() };
-    this.queue = this.queue.filter((s) => s.position !== position);
+    return this.enqueue({
+      position,
+      option,
+      event_id: newEventId(),
+      client_at: this.now().toISOString(),
+    });
+  }
+
+  /** Record what was written. Like `set`, a newer version of the same answer replaces one
+   * still waiting, so a burst of typing costs one save, not one per keystroke. */
+  setText(position: number, text: string | null): AnswerSave {
+    return this.enqueue({
+      position,
+      option: null,
+      text,
+      event_id: newEventId(),
+      client_at: this.now().toISOString(),
+    });
+  }
+
+  private enqueue(save: AnswerSave): AnswerSave {
+    this.queue = this.queue.filter((s) => s.position !== save.position);
     this.queue.push(save);
     this.stopped = false;
     this.onChange();
@@ -141,4 +164,54 @@ export class SaveQueue {
     this.queue = [];
     this.stopped = true;
   }
+}
+
+
+/** Holds back a burst of typing so one save goes out instead of one per keystroke. The
+ * delay restarts on each keystroke; `flush` sends what is held immediately, which the page
+ * does when the candidate leaves the box, moves question, or hands in. No DOM in here. */
+export class Typing {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private held: (() => void) | null = null;
+  private readonly delayMs: number;
+
+  constructor(delayMs = 800) {
+    this.delayMs = delayMs;
+  }
+
+  /** Hold `run` for the delay, replacing anything already held. */
+  push(run: () => void): void {
+    this.held = run;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      const go = this.held;
+      this.held = null;
+      go?.();
+    }, this.delayMs);
+  }
+
+  /** Send what is held now, if anything. */
+  flush(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    const go = this.held;
+    this.held = null;
+    go?.();
+  }
+
+  get waiting(): boolean {
+    return this.held !== null;
+  }
+
+  dispose(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.held = null;
+  }
+}
+
+/** Words in a written answer, counted the way the server counts them. */
+export function countWords(text: string): number {
+  return text.split(/\s+/).filter((w) => w.length > 0).length;
 }

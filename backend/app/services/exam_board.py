@@ -208,6 +208,7 @@ def row(db: Session, es: ExamSession, now: datetime | None = None) -> SittingRow
         ended_at=es.ended_at,
         percent=result.percent if result else None,
         above_pass_mark=result.above_pass_mark if result else None,
+        awaiting_marking=result.awaiting_marking if result else 0,
         decision=review.decision if review else None,
     )
 
