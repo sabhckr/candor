@@ -61,9 +61,16 @@ Runs against a live stack with the sample organisation seeded:
 
 ```bash
 cd backend && set -a && . ./.env && set +a && .venv/bin/python -m app.devseed
-# start the API and web servers (see README), then:
+# start the API, then a PRODUCTION web build (see below), then:
 cd web && CANDOR_DEV_PASSWORD=… npm run e2e
 ```
+
+**Run the exam specs against `next build && next start`, not `next dev`.** In development
+React's strict mode mounts the exam page, cleans up and mounts it again, and the cleanup
+stops the activity reporter for good, so no event ever reaches the server and every
+assertion about the activity record fails. Production does not double-invoke effects. The
+web server must also be on the port the API allows as an origin (3100 by default), or
+every staff request is refused with "origin not allowed".
 
 Chrome runs with `--use-fake-device-for-media-stream`, so the device check exercises the
 real `getUserMedia`, canvas luminance, freeze detection and WebAudio level code against a
@@ -152,16 +159,24 @@ candidate's paper and marking, on SQLite and PostgreSQL. `tests/unit/written-ans
 covers the save queue carrying text and the typing hold.
 
 **Not yet run in a browser.** The written answer box, its word count and the marking panel
-have not been opened in Chrome. `e2e/exam-written.spec.ts` is written for it and has **not
-been run**; run it and fix it before relying on it, the same caveat as `exam.spec.ts`.
+have not been opened in Chrome.
 
-## Written exams: what has not been run
+## What has been run
 
-`e2e/exam.spec.ts` (the candidate journey in a browser, including "nothing sent before
-Start" and "nothing sent after the end") was written without a browser available and has
-**not been run**. Run it and fix it before relying on it. The Phase 8 backend tests have
-run on SQLite only; run them once with `CANDOR_TEST_DATABASE_URL` set, which also tests the
-two new append-only triggers and the job queue's row locks.
+Every Playwright spec now runs green against a production build, including the two that
+were written blind and never executed (`exam.spec.ts` and `exam-written.spec.ts`). Running
+them for the first time found four wrong assertions in the specs and one real bug (a
+written answer typed in the last moment before a reload was lost). The four that need a
+LiveKit server skip without one.
+
+`e2e/responsive.spec.ts` checks the staff pages at 375, 768 and 1280 px and fails if
+anything is pushed off the side of the window where it cannot be reached. It saves a
+picture of each page at each width under `web/e2e-screens/` (gitignored).
+
+The backend tests run on SQLite by default and on PostgreSQL with
+`CANDOR_TEST_DATABASE_URL` set, which also covers the append-only triggers (including that
+the question-versions guard lets `delete_questions` through and nothing else) and the job
+queue's row locks. Both are run before every commit on this branch.
 
 Load test (never against production; raise the per-address rate limits for the run):
 
