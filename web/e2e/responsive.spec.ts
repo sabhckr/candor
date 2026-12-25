@@ -53,10 +53,18 @@ async function fitsTheWindow(page: Page): Promise<{ over: number; worst: string 
   });
 }
 
+// Every page a person works in, not only the lists. The forms were the ones left out, and
+// the exam editor was running off the side of a narrow window because a fieldset will not
+// shrink below its widest content unless it is told it may.
 const PAGES = [
   ["dashboard", "/dashboard"],
   ["questions", "/dashboard/questions"],
   ["exams", "/dashboard/exams"],
+  ["exam-editor", "/dashboard/exams/new"],
+  ["interviews", "/dashboard/interviews"],
+  ["interview-new", "/dashboard/interviews/new"],
+  ["jobs", "/dashboard/jobs"],
+  ["categories", "/dashboard/settings/categories"],
 ] as const;
 
 // One sign-in for all three widths: signing in once per width trips the login rate limit
@@ -71,6 +79,27 @@ test("the pages fit a phone, a tablet and a laptop", async ({ page }) => {
       await page.screenshot({ path: `e2e-screens/${name}-${size.name}.png`, fullPage: true });
       const { over, worst } = await fitsTheWindow(page);
       // A pixel or two is rounding; anything more is part of the page out of reach.
+      expect(over, `${name} runs ${over}px past the edge at ${size.width}px: ${worst}`).toBeLessThan(4);
+    }
+  }
+});
+
+// The pages anyone can open without signing in. A candidate meets these on their own phone
+// before they ever reach an exam, so they are held to the same rule.
+const PUBLIC_PAGES = [
+  ["login", "/login"],
+  ["join", "/join"],
+  ["join-privacy", "/join/privacy"],
+  ["privacy-notice", "/privacy-notice"],
+] as const;
+
+test("the pages anyone can open fit a phone, a tablet and a laptop", async ({ page }) => {
+  for (const size of SIZES) {
+    await page.setViewportSize({ width: size.width, height: size.height });
+    for (const [name, url] of PUBLIC_PAGES) {
+      await page.goto(url);
+      await page.waitForLoadState("networkidle");
+      const { over, worst } = await fitsTheWindow(page);
       expect(over, `${name} runs ${over}px past the edge at ${size.width}px: ${worst}`).toBeLessThan(4);
     }
   }

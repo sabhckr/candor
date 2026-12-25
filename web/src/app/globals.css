@@ -54,6 +54,14 @@ html {
   background: var(--color-accent-soft);
 }
 
+/* A fieldset is laid out with min-inline-size: min-content by default, so unlike every
+   other box it refuses to shrink below its widest content and pushes the page sideways on
+   a narrow or zoomed window. Nothing here styles a fieldset; this only lets it shrink the
+   way a div already does. */
+fieldset {
+  min-inline-size: 0;
+}
+
 :focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
