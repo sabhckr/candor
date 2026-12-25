@@ -55,7 +55,9 @@ export default function PrivacyNoticePage() {
         <PrivacyNoticeSections body={body} />
       </section>
 
-      <p className="mt-10 text-xs text-muted tabular">
+      {/* The checksum is one unbroken run of 64 characters, which is wider than a phone and
+          pushes the whole page sideways unless it is allowed to break anywhere. */}
+      <p className="mt-10 break-all text-xs text-muted tabular">
         Version {notice.version} · SHA-256 {notice.sha256}
       </p>
     </CandidateFrame>
